@@ -212,3 +212,16 @@ func TestDefaultProfileTemplate(t *testing.T) {
 		t.Errorf("gpgsign must stay disabled without a key, got %q", out)
 	}
 }
+
+func TestEmailValidation(t *testing.T) {
+	for _, bad := range []string{"usuariogmail.com", "a@b", "@x.com", "a b@x.com", "<a@x.com>"} {
+		if validateEmail(bad) == nil {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+	for _, good := range []string{"a@x.com", "12345+user@users.noreply.github.com"} {
+		if err := validateEmail(good); err != nil {
+			t.Errorf("%q rejected: %v", good, err)
+		}
+	}
+}

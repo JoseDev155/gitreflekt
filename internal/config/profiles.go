@@ -38,6 +38,9 @@ func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, erro
 	if in.Name == "" || in.Email == "" {
 		return nil, errors.New("name and email are required")
 	}
+	if err := validateEmail(in.Email); err != nil {
+		return nil, err
+	}
 	if in.Default {
 		for _, prof := range r.ActiveProfiles() {
 			if prof.Default {
@@ -120,6 +123,16 @@ func createDefault(r *Registry, in Profile) (*Profile, error) {
 	return &r.Profiles[len(r.Profiles)-1], nil
 }
 
+// validateEmail rejects values that cannot be an email, such as a missing '@'
+// (git would happily commit with it and the host would not link the author).
+func validateEmail(email string) error {
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok || local == "" || !strings.Contains(domain, ".") || strings.ContainsAny(email, " \t<>") {
+		return fmt.Errorf("invalid email %q", email)
+	}
+	return nil
+}
+
 // UpdateProfile changes the identity of a profile in place, editing only
 // the affected keys of its gitconfig (adopted files keep everything else).
 // Solo se editan las claves afectadas del gitconfig.
@@ -130,6 +143,9 @@ func UpdateProfile(r *Registry, label string, changes Profile) error {
 	}
 	if changes.Name == "" || changes.Email == "" {
 		return errors.New("name and email are required")
+	}
+	if err := validateEmail(changes.Email); err != nil {
+		return err
 	}
 	scope := []string{"--file", prof.GitConfig}
 	if prof.Default {
