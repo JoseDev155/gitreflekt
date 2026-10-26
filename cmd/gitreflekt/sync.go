@@ -102,8 +102,8 @@ func report(id string, out sync.Outcome) {
 		return
 	}
 	extra := ""
-	if out.Committed {
-		extra += i18n.T("sync.committed")
+	if out.Commits > 0 {
+		extra += i18n.T("sync.committed", out.Commits)
 	}
 	if out.Pushed {
 		extra += i18n.T("sync.pushed")

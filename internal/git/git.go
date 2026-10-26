@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -99,33 +100,51 @@ func (r Repo) Message(rev string) (string, error) {
 	return r.run("log", "-1", "--format=%B", rev)
 }
 
-// Messages returns the messages of commits in (from, to], oldest first.
-// An empty from means only to.
-func (r Repo) Messages(from, to string) ([]string, error) {
+// Pending returns the first-parent commits in (from, to], oldest first.
+// With an empty from, or when from is no longer an ancestor of to (history
+// was rewritten), only to is returned.
+// Si el historial fue reescrito, solo se devuelve to.
+func (r Repo) Pending(from, to string) ([]string, error) {
 	if from == "" {
-		msg, err := r.Message(to)
-		if err != nil {
-			return nil, err
-		}
-		return []string{msg}, nil
+		return []string{to}, nil
 	}
-	out, err := r.run("log", "--reverse", "--format=%B%x00", from+".."+to)
+	if _, err := r.run("merge-base", "--is-ancestor", from, to); err != nil {
+		return []string{to}, nil
+	}
+	out, err := r.run("rev-list", "--reverse", "--first-parent", from+".."+to)
 	if err != nil {
 		return nil, err
 	}
-	var msgs []string
-	for _, m := range strings.Split(out, "\x00") {
-		if m = strings.TrimSpace(m); m != "" {
-			msgs = append(msgs, m)
-		}
-	}
-	return msgs, nil
+	return strings.Fields(out), nil
 }
 
-// Files lists tracked and untracked files not ignored by .gitignore,
-// as slash-separated paths relative to the repo root.
-func (r Repo) Files() ([]string, error) {
-	out, err := r.run("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+// AuthorDate returns the author date of rev in strict ISO 8601.
+func (r Repo) AuthorDate(rev string) (string, error) {
+	return r.run("log", "-1", "--format=%aI", rev)
+}
+
+// Export writes the tree of rev into dir without touching the working tree
+// or the index, and returns its files as slash-separated relative paths.
+// Usa un indice temporal para no tocar el arbol de trabajo.
+func (r Repo) Export(rev, dir string) ([]string, error) {
+	index, err := os.CreateTemp("", "gitreflekt-index-*")
+	if err != nil {
+		return nil, err
+	}
+	indexPath := index.Name()
+	index.Close()
+	os.Remove(indexPath) // git refuses an empty index file
+	defer os.Remove(indexPath)
+
+	env := []string{"GIT_INDEX_FILE=" + indexPath}
+	if _, err := Run(r.Dir, env, "read-tree", rev); err != nil {
+		return nil, err
+	}
+	prefix := filepath.ToSlash(filepath.Clean(dir)) + "/"
+	if _, err := Run(r.Dir, env, "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
+		return nil, err
+	}
+	out, err := Run(r.Dir, env, "ls-files", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +167,12 @@ func (r Repo) HasChanges(pathspec string) (bool, error) {
 }
 
 // CommitAll stages pathspec and commits it. Hooks in the repo see EnvSync.
-func (r Repo) CommitAll(pathspec, message string) error {
+// A non-empty authorDate keeps the date of the source commit.
+func (r Repo) CommitAll(pathspec, message, authorDate string) error {
 	env := []string{EnvSync + "=1"}
+	if authorDate != "" {
+		env = append(env, "GIT_AUTHOR_DATE="+authorDate)
+	}
 	if _, err := Run(r.Dir, env, "add", "-A", "--", pathspec); err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ package sync
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -30,15 +31,24 @@ const MirrorBranch = "main"
 // Outcome describes what Run did.
 type Outcome struct {
 	Skipped    string // reason when nothing was done
-	Copy       Result
-	Committed  bool
+	Copy       Result // accumulated over every replayed commit
+	Commits    int    // target commits created
 	Pushed     bool
 	SourceHead string
 }
 
-// Run syncs mirror m: copies the source tree into the target, commits with
-// the source message (signed by the target identity) and optionally pushes.
-// It updates m.LastSynced; the caller saves the registry.
+// step is one target commit: the source tree to copy and its message.
+type step struct {
+	rev     string
+	message string
+}
+
+// Run syncs mirror m. In per-commit mode every pending source commit on
+// main is replayed as its own target commit, with its tree, message and
+// author date; in grouped mode the HEAD tree is committed once with every
+// pending message. Target commits are signed by the target identity.
+// It advances m.LastSynced after each commit; the caller saves the registry.
+// En modo per-commit cada commit de origen genera un commit en destino.
 func Run(m *config.Mirror, push bool) (Outcome, error) {
 	var out Outcome
 	src := git.Repo{Dir: m.Source.Repo}
@@ -55,18 +65,16 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 	if out.SourceHead, err = src.Head(); err != nil {
 		return out, fmt.Errorf("source: %w", err)
 	}
-	headMsg, err := src.Message(out.SourceHead)
+	if out.SourceHead == m.LastSynced {
+		out.Skipped = "already up to date"
+		return out, nil
+	}
+	steps, err := plan(src, m, out.SourceHead)
 	if err != nil {
 		return out, fmt.Errorf("source: %w", err)
 	}
-	// Anti-loop: never mirror a commit GitReflekt created.
-	// Anti-bucle: no replicar commits creados por GitReflekt.
-	if git.IsSyncCommit(headMsg) {
-		out.Skipped = "source HEAD is a GitReflekt commit"
-		return out, nil
-	}
-	if out.SourceHead == m.LastSynced {
-		out.Skipped = "already up to date"
+	if len(steps) == 0 {
+		out.Skipped = "only GitReflekt commits are pending"
 		return out, nil
 	}
 	if dstBranch, err := dst.CurrentBranch(); err != nil {
@@ -74,58 +82,92 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 	} else if dstBranch != MirrorBranch {
 		return out, fmt.Errorf("target is on %q, switch it to %q first", dstBranch, MirrorBranch)
 	}
-
-	files, err := src.Files()
-	if err != nil {
-		return out, fmt.Errorf("source: %w", err)
-	}
 	targetDir, err := subdir(m.Target.Repo, m.Target.Subdir)
 	if err != nil {
 		return out, err
 	}
-	if out.Copy, err = Copy(m.Source.Repo, targetDir, files, m.Exclude); err != nil {
-		return out, err
-	}
-
 	pathspec := filepath.ToSlash(m.Target.Subdir)
 	if pathspec == "" {
 		pathspec = "."
 	}
-	changed, err := dst.HasChanges(pathspec)
-	if err != nil {
-		return out, fmt.Errorf("target: %w", err)
-	}
-	if changed {
-		msg, err := message(src, m, out.SourceHead, headMsg)
+
+	firstSync := m.LastSynced == ""
+	for _, s := range steps {
+		res, err := replay(src, s.rev, targetDir, m.Exclude)
+		out.Copy.Copied = append(out.Copy.Copied, res.Copied...)
+		out.Copy.Deleted = append(out.Copy.Deleted, res.Deleted...)
+		out.Copy.Unchanged = res.Unchanged
 		if err != nil {
 			return out, err
 		}
-		if err := dst.CommitAll(pathspec, git.WithTrailer(msg, out.SourceHead)); err != nil {
+		changed, err := dst.HasChanges(pathspec)
+		if err != nil {
 			return out, fmt.Errorf("target: %w", err)
 		}
-		out.Committed = true
+		if changed {
+			date, err := src.AuthorDate(s.rev)
+			if err != nil {
+				return out, fmt.Errorf("source: %w", err)
+			}
+			if err := dst.CommitAll(pathspec, git.WithTrailer(s.message, s.rev), date); err != nil {
+				return out, fmt.Errorf("target: %w", err)
+			}
+			out.Commits++
+		}
+		m.LastSynced = s.rev
 	}
-	if push && (changed || m.LastSynced == "") {
+	// Anything skipped as a GitReflekt commit is also synced now.
+	m.LastSynced = out.SourceHead
+
+	if push && (out.Commits > 0 || firstSync) {
 		if err := dst.Push("origin", MirrorBranch); err != nil {
 			return out, fmt.Errorf("target: %w", err)
 		}
 		out.Pushed = true
 	}
-	m.LastSynced = out.SourceHead
 	return out, nil
 }
 
-// message builds the target commit message from the source history.
-func message(src git.Repo, m *config.Mirror, head, headMsg string) (string, error) {
-	if m.CommitMode != config.CommitGrouped || m.LastSynced == "" {
-		return headMsg, nil
+// plan lists the target commits to create, skipping commits GitReflekt
+// itself made (anti-loop).
+// Anti-bucle: se omiten los commits creados por GitReflekt.
+func plan(src git.Repo, m *config.Mirror, head string) ([]step, error) {
+	revs, err := src.Pending(m.LastSynced, head)
+	if err != nil {
+		return nil, err
 	}
-	msgs, err := src.Messages(m.LastSynced, head)
-	if err != nil || len(msgs) == 0 {
-		// History was rewritten; fall back to the last message.
-		return headMsg, nil
+	var steps []step
+	for _, rev := range revs {
+		msg, err := src.Message(rev)
+		if err != nil {
+			return nil, err
+		}
+		if !git.IsSyncCommit(msg) {
+			steps = append(steps, step{rev: rev, message: msg})
+		}
 	}
-	return strings.Join(msgs, "\n\n"), nil
+	if m.CommitMode != config.CommitGrouped || len(steps) <= 1 {
+		return steps, nil
+	}
+	msgs := make([]string, len(steps))
+	for i, s := range steps {
+		msgs[i] = strings.TrimSpace(s.message)
+	}
+	return []step{{rev: head, message: strings.Join(msgs, "\n\n")}}, nil
+}
+
+// replay exports rev to a temp folder and copies it into targetDir.
+func replay(src git.Repo, rev, targetDir string, exclude []string) (Result, error) {
+	tmp, err := os.MkdirTemp("", "gitreflekt-export-*")
+	if err != nil {
+		return Result{}, err
+	}
+	defer os.RemoveAll(tmp)
+	files, err := src.Export(rev, tmp)
+	if err != nil {
+		return Result{}, fmt.Errorf("source: %w", err)
+	}
+	return Copy(tmp, targetDir, files, exclude)
 }
 
 // subdir joins repo and sub, refusing paths that escape the repo.

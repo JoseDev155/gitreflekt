@@ -64,8 +64,8 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.Committed {
-		t.Fatalf("expected a commit: %+v", out)
+	if out.Commits != 1 {
+		t.Fatalf("expected one commit: %+v", out)
 	}
 	msg := gitT(t, dst, "log", "-1", "--format=%B")
 	if !strings.HasPrefix(msg, "feat: first") || !git.IsSyncCommit(msg) {
@@ -82,6 +82,42 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 	if err != nil || out.Skipped == "" {
 		t.Fatalf("second run should skip: %+v %v", out, err)
 	}
+
+	// Per-commit replays every pending commit with its own tree and message;
+	// uncommitted changes are never mirrored.
+	write(t, filepath.Join(src, "a.txt"), "a\n")
+	gitT(t, src, "add", "a.txt")
+	gitT(t, src, "commit", "-q", "-m", "feat: add a")
+	gitT(t, src, "rm", "-q", "a.txt")
+	gitT(t, src, "commit", "-q", "-m", "chore: drop a")
+	gitT(t, src, "commit", "-q", "--allow-empty", "-m", git.WithTrailer("loop", "x"))
+	write(t, filepath.Join(src, "b.txt"), "b\n")
+	gitT(t, src, "add", "b.txt")
+	gitT(t, src, "commit", "-q", "-m", "feat: add b")
+	write(t, filepath.Join(src, "b.txt"), "dirty\n")
+
+	out, err = Run(m, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Commits != 3 {
+		t.Fatalf("expected 3 commits, got %+v", out)
+	}
+	log := gitT(t, dst, "log", "-3", "--reverse", "--format=%s")
+	if log != "feat: add a\nchore: drop a\nfeat: add b" {
+		t.Errorf("target history:\n%s", log)
+	}
+	if files := gitT(t, dst, "show", "--name-status", "--format=", "HEAD~1"); files != "D\tapps/app/a.txt" {
+		t.Errorf("middle commit should delete a.txt, got %q", files)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "apps/app/b.txt")); string(b) != "b\n" {
+		t.Errorf("uncommitted change was mirrored: %q", b)
+	}
+	srcDate := gitT(t, src, "log", "-1", "--format=%aI")
+	if dstDate := gitT(t, dst, "log", "-1", "--format=%aI"); dstDate != srcDate {
+		t.Errorf("author date %s, want %s", dstDate, srcDate)
+	}
+	write(t, filepath.Join(src, "b.txt"), "b\n")
 
 	// Grouped mode joins every pending message.
 	m.CommitMode = config.CommitGrouped

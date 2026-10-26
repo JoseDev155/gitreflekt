@@ -94,7 +94,7 @@ var messages = map[string]map[Lang]string{
 	"sync.ask":       {EN: "GitReflekt: sync mirror %q now? [y/N] ", ES: "GitReflekt: ¿sincronizar el espejo %q ahora? [s/N] "},
 	"sync.skipped":   {EN: "Mirror %q skipped: %s", ES: "Espejo %q omitido: %s"},
 	"sync.done":      {EN: "Mirror %q: %d copied, %d deleted, %d unchanged%s", ES: "Espejo %q: %d copiados, %d borrados, %d sin cambios%s"},
-	"sync.committed": {EN: ", committed", ES: ", commit creado"},
+	"sync.committed": {EN: ", %d commit(s) created", ES: ", %d commit(s) creado(s)"},
 	"sync.pushed":    {EN: ", pushed", ES: ", push realizado"},
 }
 

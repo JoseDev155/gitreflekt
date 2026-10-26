@@ -65,6 +65,9 @@ func Copy(src, dst string, files []string, exclude []string) (Result, error) {
 		if err != nil {
 			return res, err
 		}
+		if info.IsDir() {
+			continue // submodule placeholder
+		}
 		keep[rel] = true
 		to := filepath.Join(dst, filepath.FromSlash(rel))
 		same, err := sameFile(from, to, info)
