@@ -30,11 +30,12 @@ func TestInstallAndRemoveHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := Repo{Dir: dir}
-	path, err := r.HookPath()
+	commit, err := r.HookPath("post-commit")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
+	push, _ := r.HookPath("pre-push")
+	if err := os.WriteFile(commit, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"a", "b", "a"} {
@@ -42,9 +43,13 @@ func TestInstallAndRemoveHook(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b, _ := os.ReadFile(path)
-	if c := string(b); !strings.Contains(c, "echo mine") || strings.Count(c, "gitreflekt sync") != 2 {
-		t.Fatalf("unexpected hook:\n%s", c)
+	b, _ := os.ReadFile(commit)
+	if c := string(b); !strings.Contains(c, "echo mine") || strings.Count(c, "gitreflekt sync") != 2 || strings.Contains(c, "|| true") {
+		t.Fatalf("unexpected post-commit hook:\n%s", c)
+	}
+	b, _ = os.ReadFile(push)
+	if c := string(b); !strings.HasPrefix(c, "#!/bin/sh") || strings.Count(c, "gitreflekt sync") != 2 || strings.Count(c, "|| true") != 2 {
+		t.Fatalf("pre-push must never block a push:\n%s", c)
 	}
 	if err := r.InstallHook("bad id;rm"); err == nil {
 		t.Error("expected invalid id error")
@@ -52,19 +57,13 @@ func TestInstallAndRemoveHook(t *testing.T) {
 
 	_ = r.RemoveHook("a")
 	_ = r.RemoveHook("b")
-	b, _ = os.ReadFile(path)
+	b, _ = os.ReadFile(commit)
 	if c := string(b); !strings.Contains(c, "echo mine") || strings.Contains(c, "gitreflekt") {
 		t.Fatalf("user content must stay, our block must go:\n%s", c)
 	}
-
-	// A hook that only had our block is renamed, not deleted.
-	os.Remove(path)
-	_ = r.InstallHook("a")
-	if err := r.RemoveHook("a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path + "-deleted"); err != nil {
-		t.Errorf("expected renamed hook: %v", err)
+	// A pre-push hook that only had our block is renamed, not deleted.
+	if _, err := os.Stat(push + "-deleted"); err != nil {
+		t.Errorf("expected renamed pre-push hook: %v", err)
 	}
 }
 

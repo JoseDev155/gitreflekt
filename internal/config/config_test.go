@@ -167,3 +167,48 @@ func TestIncludeBlocks(t *testing.T) {
 		t.Errorf("after removal: %q", b)
 	}
 }
+
+func TestDefaultProfileTemplate(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	r := &Registry{}
+
+	if _, err := CreateProfile(PathsAt(home), Settings{}, r, Profile{Label: "main", Provider: "GitHub", Name: "Jose Ramos", Email: "j@x.com", SigningKey: "ABCD", Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, ".gitconfig"))
+	for _, want := range []string{"[gpg]\n\tprogram = gpg", "gpgsign = true", "# Profile 1 - Default (GitHub)", `name = "Jose Ramos"`, `signingkey = "ABCD"`, "Fernando Herrera", "lg = log --graph", `[filter "lfs"]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("template missing %q:\n%s", want, b)
+		}
+	}
+	if out, err := git.Run(home, nil, "config", "--global", "--get", "user.email"); err != nil || out != "j@x.com" {
+		t.Errorf("git cannot read the template: %q %v", out, err)
+	}
+
+	// An existing file is kept; only the identity keys change.
+	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[core]\n\teditor = vim\n"), 0o644)
+	r = &Registry{}
+	if _, err := CreateProfile(PathsAt(home), Settings{}, r, Profile{Label: "main", Name: "Jose", Email: "k@x.com", Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(home, ".gitconfig"))
+	if !strings.Contains(string(b), "editor = vim") || strings.Contains(string(b), "Fernando") || !strings.Contains(string(b), "k@x.com") {
+		t.Errorf("existing gitconfig must be preserved:\n%s", b)
+	}
+
+	// Without a GPG key signing stays off.
+	os.Remove(filepath.Join(home, ".gitconfig"))
+	r = &Registry{}
+	if _, err := CreateProfile(PathsAt(home), Settings{}, r, Profile{Label: "main", Name: "Jose", Email: "k@x.com", Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := git.Run(home, nil, "config", "--global", "--get", "commit.gpgsign"); out != "" {
+		t.Errorf("gpgsign must stay disabled without a key, got %q", out)
+	}
+}

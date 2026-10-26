@@ -81,20 +81,31 @@ func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, erro
 	return &r.Profiles[len(r.Profiles)-1], nil
 }
 
-// createDefault registers the identity of the global ~/.gitconfig.
+// createDefault registers the identity of the global git config. When the
+// file does not exist it is created from the template; an existing file is
+// never overwritten, only its identity keys are set.
+// Un gitconfig existente no se sobrescribe: solo se ajustan las claves de identidad.
 func createDefault(r *Registry, in Profile) (*Profile, error) {
-	home, err := os.UserHomeDir()
+	file, err := GlobalConfigPath()
 	if err != nil {
 		return nil, err
 	}
-	in.GitConfig = filepath.Join(home, ".gitconfig")
-	settings := [][2]string{{"user.name", in.Name}, {"user.email", in.Email}}
-	if in.SigningKey != "" {
-		settings = append(settings, [2]string{"user.signingkey", in.SigningKey}, [2]string{"commit.gpgsign", "true"})
-	}
-	for _, kv := range settings {
-		if err := git.SetGlobal(kv[0], kv[1]); err != nil {
+	in.GitConfig = file
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		if err := writeFileAtomic(file, []byte(defaultTemplate(in)), 0o644); err != nil {
 			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	} else {
+		settings := [][2]string{{"user.name", in.Name}, {"user.email", in.Email}}
+		if in.SigningKey != "" {
+			settings = append(settings, [2]string{"user.signingkey", in.SigningKey}, [2]string{"commit.gpgsign", "true"})
+		}
+		for _, kv := range settings {
+			if err := git.SetGlobal(kv[0], kv[1]); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if in.ProjectsDir != "" {

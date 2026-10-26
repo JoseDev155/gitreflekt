@@ -57,6 +57,7 @@ func T(key string, args ...any) string {
 }
 
 var messages = map[string]map[Lang]string{
+	"mirror.repaired":       {EN: "Hooks of mirror %q installed (post-commit and pre-push).", ES: "Hooks del espejo %q instalados (post-commit y pre-push)."},
 	"menu.mirrors":          {EN: "Mirrors", ES: "Espejos"},
 	"help.profiles":         {EN: "a add · e edit · d delete · m mirror · v show GPG · esc back", ES: "a agregar · e editar · d eliminar · m espejo · v ver GPG · esc volver"},
 	"help.mirrors":          {EN: "a add · s sync now · r remove · esc back", ES: "a agregar · s sincronizar · r quitar · esc volver"},
@@ -122,7 +123,7 @@ var messages = map[string]map[Lang]string{
 	},
 	"confirm":        {EN: "Continue? [y/N] ", ES: "¿Continuar? [s/N] "},
 	"aborted":        {EN: "Aborted.", ES: "Cancelado."},
-	"mirror.added":   {EN: "Mirror %q added and post-commit hook installed in %s", ES: "Espejo %q agregado y hook post-commit instalado en %s"},
+	"mirror.added":   {EN: "Mirror %q added; post-commit and pre-push hooks installed in %s", ES: "Espejo %q agregado; hooks post-commit y pre-push instalados en %s"},
 	"mirror.removed": {EN: "Mirror %q removed; its hook line was disabled.", ES: "Espejo %q eliminado; se desactivo su linea del hook."},
 	"mirror.sameIdentity": {
 		EN: "Both profiles share name and email. Consider Git multi-remote push instead:\n  git remote set-url --add --push origin <url>",

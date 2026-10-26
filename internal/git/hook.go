@@ -26,14 +26,19 @@ import (
 const (
 	blockStart = "# >>> gitreflekt"
 	blockEnd   = "# <<< gitreflekt"
-	hookName   = "post-commit"
 )
+
+// Hooks GitReflekt manages in the source repo. post-commit syncs every new
+// commit; pre-push catches whatever was not synced (manual or declined
+// syncs, tools that skip hooks) right before a push.
+// pre-push sincroniza lo pendiente justo antes de un push.
+var hookNames = []string{"post-commit", "pre-push"}
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// HookPath returns the post-commit hook path, honoring core.hooksPath.
-func (r Repo) HookPath() (string, error) {
-	p, err := r.run("rev-parse", "--git-path", "hooks/"+hookName)
+// HookPath returns the path of the named hook, honoring core.hooksPath.
+func (r Repo) HookPath(name string) (string, error) {
+	p, err := r.run("rev-parse", "--git-path", "hooks/"+name)
 	if err != nil {
 		return "", err
 	}
@@ -43,17 +48,32 @@ func (r Repo) HookPath() (string, error) {
 	return p, nil
 }
 
-func hookLine(id string) string {
-	return fmt.Sprintf(`[ "$%s" = "1" ] || gitreflekt sync --repo '%s' --hook`, EnvSync, id)
+// hookLine is the line a hook runs for mirror id. A failed sync must never
+// abort a push, so pre-push always exits 0.
+func hookLine(name, id string) string {
+	line := fmt.Sprintf(`[ "$%s" = "1" ] || gitreflekt sync --repo '%s' --hook`, EnvSync, id)
+	if name == "pre-push" {
+		line += " || true"
+	}
+	return line
 }
 
-// InstallHook adds a sync line for mirror id to the post-commit hook,
+// InstallHook adds a sync line for mirror id to every managed hook,
 // keeping any existing hook content.
 func (r Repo) InstallHook(id string) error {
 	if !validID.MatchString(id) {
 		return fmt.Errorf("invalid mirror id %q", id)
 	}
-	path, err := r.HookPath()
+	for _, name := range hookNames {
+		if err := r.installHook(name, id); err != nil {
+			return fmt.Errorf("%s hook: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (r Repo) installHook(name, id string) error {
+	path, err := r.HookPath(name)
 	if err != nil {
 		return err
 	}
@@ -62,7 +82,7 @@ func (r Repo) InstallHook(id string) error {
 		return err
 	}
 	before, lines, after := splitBlock(string(content))
-	line := hookLine(id)
+	line := hookLine(name, id)
 	for _, l := range lines {
 		if l == line {
 			return nil
@@ -78,11 +98,21 @@ func (r Repo) InstallHook(id string) error {
 	return os.WriteFile(path, []byte(joinBlock(before, lines, after)), 0o755)
 }
 
-// RemoveHook removes the line for mirror id. When nothing else is left in
-// the hook, the file is renamed with a "-deleted" suffix instead of removed.
+// RemoveHook removes the lines for mirror id from every managed hook. When
+// nothing else is left in a hook, the file is renamed with a "-deleted"
+// suffix instead of removed.
 // Si el hook queda vacio se renombra, nunca se borra.
 func (r Repo) RemoveHook(id string) error {
-	path, err := r.HookPath()
+	for _, name := range hookNames {
+		if err := r.removeHook(name, id); err != nil {
+			return fmt.Errorf("%s hook: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (r Repo) removeHook(name, id string) error {
+	path, err := r.HookPath(name)
 	if err != nil {
 		return err
 	}
@@ -94,7 +124,7 @@ func (r Repo) RemoveHook(id string) error {
 		return err
 	}
 	before, lines, after := splitBlock(string(content))
-	line := hookLine(id)
+	line := hookLine(name, id)
 	kept := lines[:0]
 	for _, l := range lines {
 		if l != line {

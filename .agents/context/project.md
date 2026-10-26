@@ -54,8 +54,8 @@ Two sections:
 - `gitreflekt run`: interactive TUI; the main menu shows a large "GitReflekt" logo.
 - `gitreflekt build --type=<cli|desktop> --option=<all|windows|macos|linux>`: `cli` cross-compiles via GOOS/GOARCH (`all` builds every CLI binary at once); `desktop` uses Wails and only targets the current OS.
 - `gitreflekt sync --repo <name>`: run a mirror sync (invoked by the hook).
-- `gitreflekt profile add|list|delete`: manage profiles (`--default` registers the global ~/.gitconfig identity; `--gitconfig` adopts an existing file).
-- `gitreflekt mirrors add|list|remove|prune`: manage mirrors; `add` installs the post-commit hook, `prune` cleans stale registry entries.
+- `gitreflekt profile add|list|delete`: manage profiles (`--default` registers the global ~/.gitconfig identity: if the file does not exist it is created from a template (gpg, commit signing, user, init.defaultBranch, core.autocrlf, aliases `s`/`lg` credited to Fernando Herrera, git-lfs filter), an existing file is never overwritten; `--gitconfig` adopts an existing profile file).
+- `gitreflekt mirrors add|list|remove|prune`: manage mirrors; `add` installs the post-commit and pre-push hooks, `repair` reinstalls them for every mirror, `prune` cleans stale registry entries.
 - `gitreflekt gpg-agent`: set the recommended gpg-agent cache times.
 - `--lang en|es` on any command overrides the configured language.
 
@@ -66,7 +66,7 @@ Two sections:
 - **Adding an account** (GitHub, GitLab, Bitbucket, ...) creates its projects folder and the global includeIf automatically. Mirror accounts are tracked dynamically in `mirrors.json`.
 - **Mirror mode:** the "superior" (source) account holds every branch; the mirror only receives `main`. If both identities match, suggest Git multi-remote push (`git remote set-url --add --push origin <url>`). Otherwise sync natively in Go (`os.WalkDir`, `io.Copy`), no external tools. Always exclude `.git/` and `node_modules/`, respect `.gitignore` plus configurable exclusions. Files that no longer exist in the source are deleted in the target. Then re-commit in the target with the source commit message so the target identity/GPG key signs it. One target commit per source commit by default: every pending first-parent commit on `main` is exported from git (not the working tree, so uncommitted changes are never mirrored) and replayed with its own tree, message and author date. `grouped` mode commits the HEAD tree once with all pending messages. If source history was rewritten, only HEAD is replayed.
 - **Hook environment:** git exports `GIT_INDEX_FILE`, `GIT_AUTHOR_*`, etc. to hooks; `internal/git` strips them so target commits use the target identity.
-- **Automation:** no background processes. Install `.git/hooks/post-commit` in the source repo running `gitreflekt sync --repo <name>`. Modes: automatic (silent), ask, manual. An anti-loop marker prevents mirror commits from triggering another sync.
+- **Automation:** no background processes. Install `.git/hooks/post-commit` and `.git/hooks/pre-push` in the source repo, both running `gitreflekt sync --repo <name> --hook`: post-commit syncs each new commit, pre-push catches anything not synced yet right before a push (already-synced commits are skipped). pre-push always exits 0 so a failed sync never blocks a push. Hook lines live in a `# >>> gitreflekt` block that keeps the user's own hook content. Modes: automatic (silent), ask, manual. An anti-loop marker prevents mirror commits from triggering another sync.
 - **GPG:** store only the key ID, never key material. Mask it (`***`) in the UI with an option to reveal. A `~/.gnupg/gpg-agent.conf` assistant sets `default-cache-ttl 28800` and `max-cache-ttl 43200`.
 - **Deleting accounts never deletes files or folders.**
   - Non-mirror: rename its gitconfig with a `-deleted` suffix (e.g. `.gitconfig-profile4-deleted`) and remove its includeIf.

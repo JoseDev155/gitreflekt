@@ -15,6 +15,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"text/tabwriter"
@@ -22,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JoseDev155/gitreflekt/internal/config"
+	"github.com/JoseDev155/gitreflekt/internal/git"
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
@@ -31,7 +33,7 @@ func newMirrorsCmd(a *app) *cobra.Command {
 		Aliases: []string{"mirror"},
 		Short:   "Add, list, remove or prune mirrors",
 	}
-	cmd.AddCommand(newMirrorAddCmd(a), newMirrorListCmd(a), newMirrorRemoveCmd(a), newMirrorPruneCmd(a))
+	cmd.AddCommand(newMirrorAddCmd(a), newMirrorListCmd(a), newMirrorRemoveCmd(a), newMirrorPruneCmd(a), newMirrorRepairCmd(a))
 	return cmd
 }
 
@@ -143,6 +145,29 @@ func newMirrorPruneCmd(a *app) *cobra.Command {
 				}
 			}
 			return a.save(r)
+		},
+	}
+}
+
+func newMirrorRepairCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "repair",
+		Short: "Reinstall the post-commit and pre-push hooks of every mirror",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, err := a.registry()
+			if err != nil {
+				return err
+			}
+			var errs []error
+			for _, m := range r.ActiveMirrors() {
+				if err := (git.Repo{Dir: m.Source.Repo}).InstallHook(m.ID); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", m.ID, err))
+					continue
+				}
+				fmt.Println(i18n.T("mirror.repaired", m.ID))
+			}
+			return errors.Join(errs...)
 		},
 	}
 }
