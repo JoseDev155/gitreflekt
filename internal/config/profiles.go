@@ -1,0 +1,174 @@
+// Copyright 2026 Jose Ramos
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/JoseDev155/gitreflekt/internal/git"
+)
+
+// CreateProfile sets up a Single Mode profile: projects folder, profile
+// gitconfig and includeIf in the global ~/.gitconfig. An existing profile
+// gitconfig is adopted as is, never overwritten.
+// Un gitconfig existente se reutiliza, nunca se sobrescribe.
+func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, error) {
+	if !validID(in.Label) {
+		return nil, fmt.Errorf("invalid label %q: use letters, digits, '.', '_' or '-'", in.Label)
+	}
+	if _, ok := r.Profile(in.Label); ok {
+		return nil, fmt.Errorf("profile %q already exists", in.Label)
+	}
+	if in.Name == "" || in.Email == "" {
+		return nil, errors.New("name and email are required")
+	}
+	if in.Default {
+		for _, prof := range r.ActiveProfiles() {
+			if prof.Default {
+				return nil, fmt.Errorf("profile %q is already the default", prof.Label)
+			}
+		}
+		return createDefault(r, in)
+	}
+
+	if in.ProjectsDir == "" {
+		if s.ProjectsRoot == "" {
+			return nil, errors.New("projects folder is required")
+		}
+		in.ProjectsDir = filepath.Join(s.ProjectsRoot, in.Label)
+	}
+	if in.GitConfig == "" {
+		in.GitConfig = filepath.Join(p.Profiles, ".gitconfig-"+in.Label)
+	}
+	var err error
+	if in.ProjectsDir, err = filepath.Abs(in.ProjectsDir); err != nil {
+		return nil, err
+	}
+	if in.GitConfig, err = filepath.Abs(in.GitConfig); err != nil {
+		return nil, err
+	}
+
+	if err := os.MkdirAll(in.ProjectsDir, 0o755); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(in.GitConfig); errors.Is(err, os.ErrNotExist) {
+		if err := writeProfileConfig(in); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	if err := git.SetGlobal(includeKey(in.ProjectsDir)+".path", filepath.ToSlash(in.GitConfig)); err != nil {
+		return nil, err
+	}
+	r.Profiles = append(r.Profiles, in)
+	return &r.Profiles[len(r.Profiles)-1], nil
+}
+
+// createDefault registers the identity of the global ~/.gitconfig.
+func createDefault(r *Registry, in Profile) (*Profile, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	in.GitConfig = filepath.Join(home, ".gitconfig")
+	settings := [][2]string{{"user.name", in.Name}, {"user.email", in.Email}}
+	if in.SigningKey != "" {
+		settings = append(settings, [2]string{"user.signingkey", in.SigningKey}, [2]string{"commit.gpgsign", "true"})
+	}
+	for _, kv := range settings {
+		if err := git.SetGlobal(kv[0], kv[1]); err != nil {
+			return nil, err
+		}
+	}
+	if in.ProjectsDir != "" {
+		if in.ProjectsDir, err = filepath.Abs(in.ProjectsDir); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(in.ProjectsDir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	r.Profiles = append(r.Profiles, in)
+	return &r.Profiles[len(r.Profiles)-1], nil
+}
+
+// DeleteProfile renames the profile gitconfig with a "-deleted" suffix,
+// removes its includeIf and disables the hooks of its mirrors. Nothing is
+// removed from disk. Callers must warn first when IsMirror is true.
+// Nunca borra archivos ni carpetas: solo renombra.
+func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
+	prof, ok := r.Profile(label)
+	if !ok {
+		return nil, fmt.Errorf("profile %q not found", label)
+	}
+	if prof.Default {
+		return nil, errors.New("the default profile lives in ~/.gitconfig and cannot be deleted")
+	}
+	for i := range r.Mirrors {
+		m := &r.Mirrors[i]
+		if m.Deleted || (m.Source.Profile != label && m.Target.Profile != label) {
+			continue
+		}
+		if err := (git.Repo{Dir: m.Source.Repo}).RemoveHook(m.ID); err != nil && exists(m.Source.Repo) {
+			return renamed, fmt.Errorf("mirror %s: %w", m.ID, err)
+		}
+		m.Deleted = true
+	}
+	if exists(prof.GitConfig) {
+		to, err := git.RenameDeleted(prof.GitConfig)
+		if err != nil {
+			return renamed, err
+		}
+		renamed = append(renamed, to)
+	}
+	if err := git.UnsetGlobalSection(includeKey(prof.ProjectsDir)); err != nil {
+		return renamed, err
+	}
+	prof.Deleted = true
+	return renamed, nil
+}
+
+// includeKey is the git config section for the profile's includeIf.
+func includeKey(dir string) string {
+	d := filepath.ToSlash(dir)
+	if !strings.HasSuffix(d, "/") {
+		d += "/"
+	}
+	return "includeIf.gitdir:" + d
+}
+
+func writeProfileConfig(prof Profile) error {
+	var b strings.Builder
+	b.WriteString("# Managed by GitReflekt\n[user]\n")
+	fmt.Fprintf(&b, "\tname = %s\n", quote(prof.Name))
+	fmt.Fprintf(&b, "\temail = %s\n", quote(prof.Email))
+	if prof.SigningKey != "" {
+		fmt.Fprintf(&b, "\tsigningkey = %s\n[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n", quote(prof.SigningKey))
+	} else {
+		b.WriteString("\t# signingkey = <GPG key ID>\n")
+	}
+	return writeFileAtomic(prof.GitConfig, []byte(b.String()), 0o644)
+}
+
+// quote escapes a value for a git config file.
+func quote(v string) string {
+	v = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`).Replace(v)
+	return `"` + v + `"`
+}
