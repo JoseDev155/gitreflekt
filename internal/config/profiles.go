@@ -74,7 +74,7 @@ func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, erro
 	} else if err != nil {
 		return nil, err
 	}
-	if err := git.SetGlobal(includeKey(in.ProjectsDir)+".path", filepath.ToSlash(in.GitConfig)); err != nil {
+	if err := AddInclude(in.Label, in.ProjectsDir, in.GitConfig); err != nil {
 		return nil, err
 	}
 	r.Profiles = append(r.Profiles, in)
@@ -190,20 +190,11 @@ func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
 		}
 		renamed = append(renamed, to)
 	}
-	if err := git.UnsetGlobalSection(includeKey(prof.ProjectsDir)); err != nil {
+	if err := RemoveInclude(prof.ProjectsDir); err != nil {
 		return renamed, err
 	}
 	prof.Deleted = true
 	return renamed, nil
-}
-
-// includeKey is the git config section for the profile's includeIf.
-func includeKey(dir string) string {
-	d := filepath.ToSlash(dir)
-	if !strings.HasSuffix(d, "/") {
-		d += "/"
-	}
-	return "includeIf.gitdir:" + d
 }
 
 func writeProfileConfig(prof Profile) error {

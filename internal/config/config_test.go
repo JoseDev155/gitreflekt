@@ -49,6 +49,10 @@ func TestProfileLifecycle(t *testing.T) {
 	p := PathsAt(filepath.Join(home, ".gitreflekt"))
 	s := Settings{Language: "en", SyncMode: SyncAsk, ProjectsRoot: filepath.Join(home, "Projects")}
 	r := &Registry{}
+	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Old\n"), 0o644)
+	if _, err := git.Run(home, nil, "init", "-q", filepath.Join(home, "Projects", "work")); err != nil {
+		t.Fatal(err)
+	}
 
 	prof, err := CreateProfile(p, s, r, Profile{Label: "work", Name: "Jose", Email: "j@example.com"})
 	if err != nil {
@@ -58,8 +62,14 @@ func TestProfileLifecycle(t *testing.T) {
 	if !strings.Contains(string(cfg), "# signingkey") {
 		t.Errorf("signingkey should be commented out:\n%s", cfg)
 	}
-	if got := git.GetGlobal(includeKey(prof.ProjectsDir) + ".path"); got != filepath.ToSlash(prof.GitConfig) {
-		t.Errorf("includeIf path = %q", got)
+	global, _ := os.ReadFile(filepath.Join(home, ".gitconfig"))
+	want := "[user]\n\tname = Old\n\n# GitReflekt profile: work\n[includeIf \"gitdir:~/Projects/work/\"]\n\tpath = ~/.gitreflekt/profiles/.gitconfig-work\n"
+	if string(global) != want {
+		t.Errorf("global gitconfig:\n%s\nwant:\n%s", global, want)
+	}
+	// git itself must understand the block.
+	if _, err := git.Run(filepath.Join(prof.ProjectsDir), nil, "config", "user.email"); err != nil {
+		t.Errorf("includeIf not applied: %v", err)
 	}
 	if _, err := CreateProfile(p, s, r, Profile{Label: "work", Name: "x", Email: "y"}); err == nil {
 		t.Error("duplicate label accepted")
@@ -72,8 +82,9 @@ func TestProfileLifecycle(t *testing.T) {
 	if len(renamed) != 1 || !strings.HasSuffix(renamed[0], "-deleted") {
 		t.Errorf("renamed = %v", renamed)
 	}
-	if git.GetGlobal(includeKey(prof.ProjectsDir)+".path") != "" {
-		t.Error("includeIf should be removed")
+	global, _ = os.ReadFile(filepath.Join(home, ".gitconfig"))
+	if string(global) != "[user]\n\tname = Old\n" {
+		t.Errorf("includeIf should be removed cleanly, got:\n%s", global)
 	}
 	if _, err := os.Stat(prof.ProjectsDir); err != nil {
 		t.Error("projects folder must never be deleted")
@@ -109,5 +120,50 @@ func TestStale(t *testing.T) {
 	stale := r.Stale()
 	if len(stale) != 1 || stale[0].ID != "gone" {
 		t.Errorf("stale = %+v", stale)
+	}
+}
+
+func TestIncludeBlocks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	file := filepath.Join(home, ".gitconfig")
+	os.WriteFile(file, []byte("[core]\r\n\teditor = vim\r\n# Profile 3\r\n[includeIf \"gitdir:~/Documents/Projects/git-profile3/\"]\r\n    path = ~/.gitconfig-profile3\r\n"), 0o644)
+
+	if err := AddInclude("two", filepath.Join(home, "Documents", "Projects", "two"), filepath.Join(home, ".gitreflekt", "profiles", ".gitconfig-two")); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddInclude("out", "/data/projects/out", "/data/cfg/out"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(file)
+	want := "[core]\r\n\teditor = vim\r\n# Profile 3\r\n[includeIf \"gitdir:~/Documents/Projects/git-profile3/\"]\r\n    path = ~/.gitconfig-profile3\r\n" +
+		"\r\n# GitReflekt profile: two\r\n[includeIf \"gitdir:~/Documents/Projects/two/\"]\r\n\tpath = ~/.gitreflekt/profiles/.gitconfig-two\r\n" +
+		"\r\n# GitReflekt profile: out\r\n[includeIf \"gitdir:/data/projects/out/\"]\r\n\tpath = /data/cfg/out\r\n"
+	if string(b) != want {
+		t.Fatalf("got:\n%q\nwant:\n%q", b, want)
+	}
+
+	// Adding the same folder again only updates the path.
+	if err := AddInclude("two", filepath.Join(home, "Documents", "Projects", "two"), filepath.Join(home, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := IncludePath(filepath.Join(home, "Documents", "Projects", "two")); !ok || p != "~/other" {
+		t.Errorf("IncludePath = %q %v", p, ok)
+	}
+	// Existing absolute entries are matched through ~ expansion.
+	if err := RemoveInclude(filepath.Join(home, "Documents", "Projects", "git-profile3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveInclude(filepath.Join(home, "Documents", "Projects", "two")); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveInclude("/data/projects/out"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(file)
+	if string(b) != "[core]\r\n\teditor = vim\r\n# Profile 3\r\n" {
+		t.Errorf("after removal: %q", b)
 	}
 }

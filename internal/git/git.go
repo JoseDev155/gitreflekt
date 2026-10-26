@@ -212,16 +212,6 @@ func SetGlobal(key, value string) error {
 	return err
 }
 
-// UnsetGlobalSection removes a whole section from the global git config.
-// A missing section is not an error.
-func UnsetGlobalSection(section string) error {
-	_, err := Run("", nil, "config", "--global", "--remove-section", section)
-	if err != nil && strings.Contains(err.Error(), "no such section") {
-		return nil
-	}
-	return err
-}
-
 // GetGlobal reads a key from the global git config; missing keys return "".
 func GetGlobal(key string) string {
 	out, err := Run("", nil, "config", "--global", "--get", key)
