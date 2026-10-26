@@ -70,6 +70,7 @@ Two sections:
 - **GPG:** store only the key ID, never key material. Mask it (`***`) in the UI with an option to reveal. A `~/.gnupg/gpg-agent.conf` assistant sets `default-cache-ttl 28800` and `max-cache-ttl 43200`.
 - **Deleting accounts never deletes files or folders.**
   - Non-mirror: rename its gitconfig with a `-deleted` suffix (e.g. `.gitconfig-profile4-deleted`) and remove its includeIf.
+  - Default profile (global `~/.gitconfig`): only unregistered from the app; the file is never renamed because other profiles depend on it.
   - Mirror: first show an alert that synchronization between platforms will stop, then rename the mirror-related files with the same suffix.
 
 ## UI flow
@@ -80,7 +81,7 @@ Two sections:
 4. Preferences: language, default sync mode, GPG-agent assistant.
 5. Exit.
 
-TUI forms use `github.com/charmbracelet/bubbles/textinput` (Charm, same family as Bubble Tea).
+TUI forms use `github.com/charmbracelet/bubbles/textinput` (Charm, same family as Bubble Tea). Known Windows quirk (Bubble Tea v1.1): AltGr+Q (`@`) arrives as Ctrl+@, so `internal/tui/form.go` converts it to `@`; non-key messages (clipboard paste) must be forwarded to the focused input. Keep both when touching the form.
 
 ## Typical use case
 

@@ -120,11 +120,24 @@ func (f *form) values() map[string]string {
 }
 
 func (f *form) update(msg tea.Msg) (formResult, tea.Cmd) {
+	cur := &f.fields[f.focus]
 	key, ok := msg.(tea.KeyMsg)
 	if !ok {
-		return formEditing, nil
+		// Non-key messages (clipboard paste, cursor blink) belong to the input.
+		if cur.options != nil {
+			return formEditing, nil
+		}
+		var cmd tea.Cmd
+		cur.input, cmd = cur.input.Update(msg)
+		return formEditing, cmd
 	}
-	cur := &f.fields[f.focus]
+	// On Windows, AltGr arrives as Ctrl+Alt and Bubble Tea reports the
+	// resulting '@' as Ctrl+@, so type it ourselves.
+	// En Windows AltGr+Q (@) llega como Ctrl+@: se inserta el caracter.
+	if key.Type == tea.KeyCtrlAt && cur.options == nil {
+		key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'@'}}
+		msg = key
+	}
 	switch key.String() {
 	case "esc":
 		return formCancelled, nil

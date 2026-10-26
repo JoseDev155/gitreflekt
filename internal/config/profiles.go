@@ -175,14 +175,13 @@ func UpdateProfile(r *Registry, label string, changes Profile) error {
 // DeleteProfile renames the profile gitconfig with a "-deleted" suffix,
 // removes its includeIf and disables the hooks of its mirrors. Nothing is
 // removed from disk. Callers must warn first when IsMirror is true.
-// Nunca borra archivos ni carpetas: solo renombra.
+// The default profile only lives in the global ~/.gitconfig, which other
+// profiles depend on, so it is just unregistered and the file is untouched.
+// Nunca borra archivos ni carpetas: solo renombra (el perfil por defecto solo se desregistra).
 func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
 	prof, ok := r.Profile(label)
 	if !ok {
 		return nil, fmt.Errorf("profile %q not found", label)
-	}
-	if prof.Default {
-		return nil, errors.New("the default profile lives in ~/.gitconfig and cannot be deleted")
 	}
 	for i := range r.Mirrors {
 		m := &r.Mirrors[i]
@@ -193,6 +192,10 @@ func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
 			return renamed, fmt.Errorf("mirror %s: %w", m.ID, err)
 		}
 		m.Deleted = true
+	}
+	if prof.Default {
+		prof.Deleted = true
+		return nil, nil
 	}
 	if exists(prof.GitConfig) {
 		to, err := git.RenameDeleted(prof.GitConfig)

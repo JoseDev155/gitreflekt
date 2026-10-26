@@ -122,6 +122,10 @@ func newProfileDeleteCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if len(renamed) == 0 {
+				fmt.Println(i18n.T("profile.unregistered", args[0]))
+				return nil
+			}
 			fmt.Println(i18n.T("profile.deleted", args[0], strings.Join(renamed, ", ")))
 			return nil
 		},

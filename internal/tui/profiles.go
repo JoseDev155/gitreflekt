@@ -15,7 +15,6 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -118,11 +117,10 @@ func (m *model) editProfile(v map[string]string) (string, error) {
 // askDeleteProfile warns about lost synchronization for mirror profiles.
 // Advierte que se pierde la sincronizacion si el perfil es espejo.
 func (m *model) askDeleteProfile(p config.Profile) {
-	if p.Default {
-		m.err = errors.New(i18n.T("profile.defaultLocked"))
-		return
-	}
 	text, warn := i18n.T("profile.askDelete", p.Label), false
+	if p.Default {
+		text = i18n.T("profile.askDeleteDefault", p.Label)
+	}
 	if n := len(m.registry.MirrorsOf(p.Label)); n > 0 {
 		text, warn = i18n.T("profile.warnMirror", p.Label, n), true
 	}
@@ -134,6 +132,9 @@ func (m *model) askDeleteProfile(p config.Profile) {
 		}
 		if err != nil {
 			return "", err
+		}
+		if len(renamed) == 0 {
+			return i18n.T("profile.unregistered", label), nil
 		}
 		return i18n.T("profile.deleted", label, strings.Join(renamed, ", ")), nil
 	}}

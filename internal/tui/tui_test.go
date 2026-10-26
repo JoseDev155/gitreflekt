@@ -130,3 +130,42 @@ func TestProfileAndMirrorFlow(t *testing.T) {
 		t.Errorf("registry not saved: %v", err)
 	}
 }
+
+func TestAltGrAtSignAndDefaultProfile(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	i18n.Set("en")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	m := &model{paths: config.PathsAt(filepath.Join(home, ".gitreflekt")), settings: config.DefaultSettings(), registry: &config.Registry{}}
+
+	// Windows reports AltGr+Q as Ctrl+@; the form must still insert '@'.
+	press(m, "enter", "a", "main", "tab", "tab", "Jose", "tab", "a")
+	m.Update(tea.KeyMsg{Type: tea.KeyCtrlAt})
+	press(m, "x.com", "tab", "tab", "tab", "tab", "right", "ctrl+s")
+	if m.form != nil {
+		t.Fatalf("form error: %s", m.form.err)
+	}
+	prof, ok := m.registry.Profile("main")
+	if !ok || prof.Email != "a@x.com" || !prof.Default {
+		t.Fatalf("profile = %+v", prof)
+	}
+	global := filepath.Join(home, ".gitconfig")
+	before, _ := os.ReadFile(global)
+
+	// The default profile can be removed from the app; ~/.gitconfig stays.
+	press(m, "d")
+	if m.confirm == nil {
+		t.Fatalf("expected a confirmation, err=%v", m.err)
+	}
+	press(m, "y")
+	if _, ok := m.registry.Profile("main"); ok {
+		t.Error("default profile should be unregistered")
+	}
+	after, err := os.ReadFile(global)
+	if err != nil || string(after) != string(before) {
+		t.Error("~/.gitconfig must not change when the default profile is removed")
+	}
+}
