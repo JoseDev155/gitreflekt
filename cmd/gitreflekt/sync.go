@@ -65,7 +65,7 @@ func newSyncCmd(a *app) *cobra.Command {
 					errs = append(errs, fmt.Errorf("%s: %w", m.ID, err))
 					continue
 				}
-				report(m.ID, out)
+				fmt.Println(out.Summary(m.ID))
 			}
 			if err := a.save(r); err != nil {
 				errs = append(errs, err)
@@ -94,19 +94,4 @@ func (a *app) hookAllows(m *config.Mirror) bool {
 	default:
 		return false
 	}
-}
-
-func report(id string, out sync.Outcome) {
-	if out.Skipped != "" {
-		fmt.Println(i18n.T("sync.skipped", id, out.Skipped))
-		return
-	}
-	extra := ""
-	if out.Commits > 0 {
-		extra += i18n.T("sync.committed", out.Commits)
-	}
-	if out.Pushed {
-		extra += i18n.T("sync.pushed")
-	}
-	fmt.Println(i18n.T("sync.done", id, len(out.Copy.Copied), len(out.Copy.Deleted), out.Copy.Unchanged, extra))
 }

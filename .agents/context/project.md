@@ -74,10 +74,13 @@ Two sections:
 
 ## UI flow
 
-1. Home menu: quick status. Options: manage profiles, preferences, exit.
-2. Manage profiles: add Single Mode, merge into Mirror Mode, edit/delete.
-3. Preferences: language, default sync mode, GPG-agent assistant.
-4. Exit.
+1. Home menu: logo and quick status. Options: profiles, mirrors, preferences, exit.
+2. Profiles: add (Single Mode form), edit identity/GPG, delete (mirror warning, rename with `-deleted`), `m` merges the selected profile into Mirror Mode, `v` reveals GPG key IDs.
+3. Mirrors: add, sync now (the terminal is released so GPG pinentry can prompt), remove.
+4. Preferences: language, default sync mode, GPG-agent assistant.
+5. Exit.
+
+TUI forms use `github.com/charmbracelet/bubbles/textinput` (Charm, same family as Bubble Tea).
 
 ## Typical use case
 

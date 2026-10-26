@@ -17,7 +17,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -31,8 +30,11 @@ var (
 	accentStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5A742")).Bold(true)
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("#808080"))
 	selectedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5A742")).Bold(true)
+	errorStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#E06C75"))
+	warnStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("#E5C07B")).Bold(true)
 	titleStyle    = lipgloss.NewStyle().Bold(true).MarginBottom(1)
 	frameStyle    = lipgloss.NewStyle().Padding(1, 2)
+	wrap          = lipgloss.NewStyle().Width(76).Render
 )
 
 type screen int
@@ -40,17 +42,40 @@ type screen int
 const (
 	screenHome screen = iota
 	screenProfiles
+	screenMirrors
 	screenPrefs
 )
+
+type formKind int
+
+const (
+	formAddProfile formKind = iota
+	formEditProfile
+	formAddMirror
+)
+
+// confirmation is a yes/no question; action runs on yes.
+type confirmation struct {
+	text   string
+	warn   bool
+	action func(*model) (string, error)
+}
 
 type model struct {
 	paths    config.Paths
 	settings config.Settings
 	registry *config.Registry
-	screen   screen
-	cursor   int
-	notice   string
-	err      error
+
+	screen  screen
+	cursor  int
+	reveal  bool // show GPG key IDs / mostrar IDs de GPG
+	form    *form
+	kind    formKind
+	editing string // label of the profile being edited
+	confirm *confirmation
+	busy    bool
+	notice  string
+	err     error
 }
 
 // Run starts the TUI and blocks until the user quits.
@@ -59,165 +84,222 @@ func Run(paths config.Paths, settings config.Settings) error {
 	if err != nil {
 		return err
 	}
-	m := model{paths: paths, settings: settings, registry: reg}
+	m := &model{paths: paths, settings: settings, registry: reg}
 	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m *model) Init() tea.Cmd { return nil }
 
-func (m model) items() []string {
-	switch m.screen {
-	case screenHome:
-		return []string{i18n.T("menu.profiles"), i18n.T("menu.preferences"), i18n.T("menu.exit")}
-	case screenPrefs:
-		return []string{
-			i18n.T("prefs.language", m.settings.Language),
-			i18n.T("prefs.syncmode", m.settings.SyncMode),
-			i18n.T("prefs.gpgagent"),
-		}
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if done, ok := msg.(syncDoneMsg); ok {
+		return m, m.finishSync(done)
 	}
-	return nil
-}
-
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	key, ok := msg.(tea.KeyMsg)
-	if !ok {
+	key, isKey := msg.(tea.KeyMsg)
+	if isKey && key.String() == "ctrl+c" {
+		return m, tea.Quit
+	}
+	if m.busy {
 		return m, nil
 	}
+	if m.form != nil {
+		return m, m.updateForm(msg)
+	}
+	if !isKey {
+		return m, nil
+	}
+	if m.confirm != nil {
+		m.answer(i18n.Yes(key.String()))
+		return m, nil
+	}
+
 	switch key.String() {
-	case "ctrl+c", "q":
+	case "q":
 		return m, tea.Quit
 	case "esc":
 		if m.screen == screenHome {
 			return m, tea.Quit
 		}
-		m.screen, m.cursor, m.notice, m.err = screenHome, 0, "", nil
+		m.goTo(screenHome)
+		return m, nil
 	case "up", "k":
 		if m.cursor > 0 {
 			m.cursor--
 		}
+		return m, nil
 	case "down", "j":
-		if m.cursor < len(m.items())-1 {
+		if m.cursor < m.rows()-1 {
 			m.cursor++
 		}
-	case "enter":
-		return m.selectItem()
+		return m, nil
 	}
-	return m, nil
-}
 
-func (m model) selectItem() (tea.Model, tea.Cmd) {
 	m.notice, m.err = "", nil
 	switch m.screen {
 	case screenHome:
-		switch m.cursor {
-		case 0:
-			m.screen, m.cursor = screenProfiles, 0
-		case 1:
-			m.screen, m.cursor = screenPrefs, 0
-		default:
-			return m, tea.Quit
-		}
+		return m, m.homeKey(key.String())
+	case screenProfiles:
+		m.profilesKey(key.String())
+	case screenMirrors:
+		return m, m.mirrorsKey(key.String())
 	case screenPrefs:
-		switch m.cursor {
-		case 0:
-			if m.settings.Language == string(i18n.ES) {
-				m.settings.Language = string(i18n.EN)
-			} else {
-				m.settings.Language = string(i18n.ES)
-			}
-			i18n.Set(m.settings.Language)
-			m.saveSettings()
-		case 1:
-			m.settings.SyncMode = nextMode(m.settings.SyncMode)
-			m.saveSettings()
-		case 2:
-			path, err := config.GPGAgentConf()
-			if err == nil {
-				var changed bool
-				if changed, err = config.EnsureGPGAgentCache(path); err == nil {
-					m.notice = i18n.T("gpg.unchanged", path)
-					if changed {
-						m.notice = i18n.T("gpg.updated", path)
-					}
-				}
-			}
-			m.err = err
-		}
+		m.prefsKey(key.String())
 	}
 	return m, nil
 }
 
-func (m *model) saveSettings() {
-	if err := m.paths.Ensure(); err != nil {
-		m.err = err
-		return
-	}
-	if m.err = config.SaveSettings(m.paths, m.settings); m.err == nil {
-		m.notice = i18n.T("prefs.saved")
-	}
+func (m *model) goTo(s screen) {
+	m.screen, m.cursor, m.notice, m.err = s, 0, "", nil
 }
 
-func nextMode(mode config.SyncMode) config.SyncMode {
-	switch mode {
-	case config.SyncAuto:
-		return config.SyncAsk
-	case config.SyncAsk:
-		return config.SyncManual
-	default:
-		return config.SyncAuto
-	}
-}
-
-func (m model) View() string {
-	var b strings.Builder
+// rows is the number of selectable lines on the current screen.
+func (m *model) rows() int {
 	switch m.screen {
 	case screenHome:
+		return len(homeItems())
+	case screenProfiles:
+		return len(m.registry.ActiveProfiles())
+	case screenMirrors:
+		return len(m.registry.ActiveMirrors())
+	case screenPrefs:
+		return len(m.prefItems())
+	}
+	return 0
+}
+
+func homeItems() []string {
+	return []string{i18n.T("menu.profiles"), i18n.T("menu.mirrors"), i18n.T("menu.preferences"), i18n.T("menu.exit")}
+}
+
+func (m *model) homeKey(key string) tea.Cmd {
+	if key != "enter" {
+		return nil
+	}
+	switch m.cursor {
+	case 0:
+		m.goTo(screenProfiles)
+	case 1:
+		m.goTo(screenMirrors)
+	case 2:
+		m.goTo(screenPrefs)
+	default:
+		return tea.Quit
+	}
+	return nil
+}
+
+func (m *model) updateForm(msg tea.Msg) tea.Cmd {
+	result, cmd := m.form.update(msg)
+	switch result {
+	case formCancelled:
+		m.form = nil
+	case formSubmitted:
+		m.submitForm()
+	}
+	return cmd
+}
+
+func (m *model) submitForm() {
+	vals := m.form.values()
+	var notice string
+	var err error
+	switch m.kind {
+	case formAddProfile:
+		notice, err = m.addProfile(vals)
+	case formEditProfile:
+		notice, err = m.editProfile(vals)
+	case formAddMirror:
+		notice, err = m.addMirror(vals)
+	}
+	if err != nil {
+		m.form.err = err.Error()
+		return
+	}
+	m.form, m.notice = nil, notice
+}
+
+func (m *model) answer(yes bool) {
+	c := m.confirm
+	m.confirm = nil
+	if !yes {
+		m.notice = i18n.T("aborted")
+		return
+	}
+	m.notice, m.err = c.action(m)
+	m.clampCursor()
+}
+
+func (m *model) clampCursor() {
+	if n := m.rows(); m.cursor >= n {
+		m.cursor = max(n-1, 0)
+	}
+}
+
+// save writes mirrors.json after every change.
+func (m *model) save() error {
+	if err := m.paths.Ensure(); err != nil {
+		return err
+	}
+	return m.registry.Save(m.paths)
+}
+
+func (m *model) View() string {
+	var b strings.Builder
+	switch {
+	case m.form != nil:
+		b.WriteString(m.form.view())
+		return frameStyle.Render(b.String())
+	case m.screen == screenHome:
 		b.WriteString(logo() + "\n\n")
 		b.WriteString(dimStyle.Render(i18n.T("status.summary", len(m.registry.ActiveProfiles()), len(m.registry.ActiveMirrors()))) + "\n\n")
-		b.WriteString(m.menu())
-	case screenProfiles:
-		b.WriteString(titleStyle.Render(i18n.T("profiles.title")) + "\n")
-		b.WriteString(m.profiles())
-	case screenPrefs:
+		b.WriteString(menu(homeItems(), m.cursor))
+	case m.screen == screenProfiles:
+		b.WriteString(m.profilesView())
+	case m.screen == screenMirrors:
+		b.WriteString(m.mirrorsView())
+	case m.screen == screenPrefs:
 		b.WriteString(titleStyle.Render(i18n.T("prefs.title")) + "\n")
-		b.WriteString(m.menu())
+		b.WriteString(menu(m.prefItems(), m.cursor))
+	}
+	if m.confirm != nil {
+		style := accentStyle
+		if m.confirm.warn {
+			style = warnStyle
+		}
+		b.WriteString("\n" + style.Render(wrap(m.confirm.text)) + "\n" + i18n.T("confirm"))
+		return frameStyle.Render(b.String())
+	}
+	if m.busy {
+		b.WriteString("\n" + dimStyle.Render(i18n.T("sync.busy")) + "\n")
 	}
 	if m.notice != "" {
-		b.WriteString("\n" + accentStyle.Render(m.notice) + "\n")
+		b.WriteString("\n" + accentStyle.Render(wrap(m.notice)) + "\n")
 	}
 	if m.err != nil {
-		b.WriteString("\n" + lipgloss.NewStyle().Foreground(lipgloss.Color("#E06C75")).Render(m.err.Error()) + "\n")
+		b.WriteString("\n" + errorStyle.Render(wrap(m.err.Error())) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render(i18n.T("help.nav")))
+	b.WriteString("\n" + dimStyle.Render(m.help()))
 	return frameStyle.Render(b.String())
 }
 
-func (m model) menu() string {
+func (m *model) help() string {
+	switch m.screen {
+	case screenProfiles:
+		return i18n.T("help.profiles")
+	case screenMirrors:
+		return i18n.T("help.mirrors")
+	}
+	return i18n.T("help.nav")
+}
+
+func menu(items []string, cursor int) string {
 	var b strings.Builder
-	for i, item := range m.items() {
-		if i == m.cursor {
+	for i, item := range items {
+		if i == cursor {
 			b.WriteString(selectedStyle.Render("› "+item) + "\n")
 		} else {
 			b.WriteString("  " + item + "\n")
 		}
-	}
-	return b.String()
-}
-
-func (m model) profiles() string {
-	profiles := m.registry.ActiveProfiles()
-	if len(profiles) == 0 {
-		return dimStyle.Render(i18n.T("profiles.empty")) + "\n"
-	}
-	var b strings.Builder
-	for _, p := range profiles {
-		kind := i18n.T("profiles.single")
-		if m.registry.IsMirror(p.Label) {
-			kind = i18n.T("profiles.mirror")
-		}
-		fmt.Fprintf(&b, "%s  %s  %s <%s>\n", accentStyle.Render(p.Label), dimStyle.Render("["+kind+"]"), p.Name, p.Email)
 	}
 	return b.String()
 }

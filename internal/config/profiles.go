@@ -109,6 +109,58 @@ func createDefault(r *Registry, in Profile) (*Profile, error) {
 	return &r.Profiles[len(r.Profiles)-1], nil
 }
 
+// UpdateProfile changes the identity of a profile in place, editing only
+// the affected keys of its gitconfig (adopted files keep everything else).
+// Solo se editan las claves afectadas del gitconfig.
+func UpdateProfile(r *Registry, label string, changes Profile) error {
+	prof, ok := r.Profile(label)
+	if !ok {
+		return fmt.Errorf("profile %q not found", label)
+	}
+	if changes.Name == "" || changes.Email == "" {
+		return errors.New("name and email are required")
+	}
+	scope := []string{"--file", prof.GitConfig}
+	if prof.Default {
+		scope = []string{"--global"}
+	}
+	set := func(key, value string) error {
+		_, err := git.Run("", nil, append(append([]string{"config"}, scope...), key, value)...)
+		return err
+	}
+	unset := func(key string) error {
+		_, err := git.Run("", nil, append(append([]string{"config"}, scope...), "--unset", key)...)
+		// Exit code 5 means the key was not set.
+		if err != nil && strings.Contains(err.Error(), "exit status 5") {
+			return nil
+		}
+		return err
+	}
+	if err := set("user.name", changes.Name); err != nil {
+		return err
+	}
+	if err := set("user.email", changes.Email); err != nil {
+		return err
+	}
+	if changes.SigningKey != "" {
+		if err := set("user.signingkey", changes.SigningKey); err != nil {
+			return err
+		}
+		if err := set("commit.gpgsign", "true"); err != nil {
+			return err
+		}
+	} else if prof.SigningKey != "" {
+		if err := unset("user.signingkey"); err != nil {
+			return err
+		}
+		if err := unset("commit.gpgsign"); err != nil {
+			return err
+		}
+	}
+	prof.Provider, prof.Name, prof.Email, prof.SigningKey = changes.Provider, changes.Name, changes.Email, changes.SigningKey
+	return nil
+}
+
 // DeleteProfile renames the profile gitconfig with a "-deleted" suffix,
 // removes its includeIf and disables the hooks of its mirrors. Nothing is
 // removed from disk. Callers must warn first when IsMirror is true.

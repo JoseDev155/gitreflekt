@@ -22,7 +22,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JoseDev155/gitreflekt/internal/config"
-	"github.com/JoseDev155/gitreflekt/internal/git"
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
@@ -51,17 +50,12 @@ func newMirrorAddCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := r.AddMirror(m); err != nil {
+			added, same, err := config.CreateMirror(r, m)
+			if err != nil {
 				return err
 			}
-			added, _ := r.Mirror(m.ID)
-			src, _ := r.Profile(added.Source.Profile)
-			dst, _ := r.Profile(added.Target.Profile)
-			if src.Name == dst.Name && src.Email == dst.Email {
+			if same {
 				fmt.Println(i18n.T("mirror.sameIdentity"))
-			}
-			if err := (git.Repo{Dir: added.Source.Repo}).InstallHook(added.ID); err != nil {
-				return err
 			}
 			if err := a.save(r); err != nil {
 				return err
@@ -115,14 +109,9 @@ func newMirrorRemoveCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			m, ok := r.Mirror(args[0])
-			if !ok {
-				return fmt.Errorf("mirror %q not found", args[0])
-			}
-			if err := (git.Repo{Dir: m.Source.Repo}).RemoveHook(m.ID); err != nil {
+			if err := config.DisableMirror(r, args[0]); err != nil {
 				return err
 			}
-			m.Deleted = true
 			if err := a.save(r); err != nil {
 				return err
 			}

@@ -23,6 +23,7 @@ import (
 
 	"github.com/JoseDev155/gitreflekt/internal/config"
 	"github.com/JoseDev155/gitreflekt/internal/git"
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 // MirrorBranch is the only branch replicated to the target.
@@ -35,6 +36,21 @@ type Outcome struct {
 	Commits    int    // target commits created
 	Pushed     bool
 	SourceHead string
+}
+
+// Summary formats the outcome for humans, in the active language.
+func (o Outcome) Summary(id string) string {
+	if o.Skipped != "" {
+		return i18n.T("sync.skipped", id, o.Skipped)
+	}
+	extra := ""
+	if o.Commits > 0 {
+		extra += i18n.T("sync.committed", o.Commits)
+	}
+	if o.Pushed {
+		extra += i18n.T("sync.pushed")
+	}
+	return i18n.T("sync.done", id, len(o.Copy.Copied), len(o.Copy.Deleted), o.Copy.Unchanged, extra)
 }
 
 // step is one target commit: the source tree to copy and its message.

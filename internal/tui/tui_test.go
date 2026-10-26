@@ -1,0 +1,132 @@
+// Copyright 2026 Jose Ramos
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package tui
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/JoseDev155/gitreflekt/internal/config"
+	"github.com/JoseDev155/gitreflekt/internal/git"
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
+)
+
+func press(m *model, keys ...string) {
+	for _, k := range keys {
+		var msg tea.KeyMsg
+		switch k {
+		case "enter":
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		case "tab":
+			msg = tea.KeyMsg{Type: tea.KeyTab}
+		case "down":
+			msg = tea.KeyMsg{Type: tea.KeyDown}
+		case "right":
+			msg = tea.KeyMsg{Type: tea.KeyRight}
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		case "ctrl+s":
+			msg = tea.KeyMsg{Type: tea.KeyCtrlS}
+		default:
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		}
+		m.Update(msg)
+	}
+}
+
+func TestProfileAndMirrorFlow(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	i18n.Set("en")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	paths := config.PathsAt(filepath.Join(home, ".gitreflekt"))
+	settings := config.Settings{Language: "en", SyncMode: config.SyncAsk, ProjectsRoot: filepath.Join(home, "Projects")}
+	m := &model{paths: paths, settings: settings, registry: &config.Registry{}}
+
+	// Home → Profiles → add two profiles through the form.
+	press(m, "enter")
+	for _, p := range [][3]string{{"github", "Jose", "a@x.com"}, {"gitlab", "Jose", "b@x.com"}} {
+		press(m, "a", p[0], "tab", "tab", p[1], "tab", p[2], "ctrl+s")
+		if m.form != nil {
+			t.Fatalf("form still open: %s", m.form.err)
+		}
+	}
+	if got := len(m.registry.ActiveProfiles()); got != 2 {
+		t.Fatalf("profiles = %d", got)
+	}
+
+	// Edit the first profile's email and add a GPG key.
+	press(m, "e", "tab", "tab")
+	m.form.fields[2].input.SetValue("new@x.com")
+	press(m, "tab", "ABCD1234", "ctrl+s")
+	if p, _ := m.registry.Profile("github"); p.Email != "new@x.com" || p.SigningKey != "ABCD1234" {
+		t.Fatalf("edit not applied: %+v", p)
+	}
+	if !strings.Contains(m.View(), "***") || strings.Contains(m.View(), "ABCD1234") {
+		t.Error("GPG key should be masked")
+	}
+	press(m, "v")
+	if !strings.Contains(m.View(), "ABCD1234") {
+		t.Error("v should reveal the GPG key")
+	}
+
+	// Mirror from the selected profile.
+	src := filepath.Join(home, "Projects", "github", "app")
+	dst := filepath.Join(home, "Projects", "gitlab", "big")
+	for _, d := range []string{src, dst} {
+		os.MkdirAll(d, 0o755)
+		if _, err := git.Run(d, nil, "init", "-q", "-b", "main"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	press(m, "m", "app", "tab", "tab", src, "tab", "tab", dst, "tab", "apps/app", "ctrl+s")
+	if m.form != nil {
+		t.Fatalf("mirror form error: %s", m.form.err)
+	}
+	if _, ok := m.registry.Mirror("app"); !ok {
+		t.Fatal("mirror not created")
+	}
+	if !m.registry.IsMirror("gitlab") {
+		t.Error("gitlab should be a mirror profile")
+	}
+
+	// Deleting a mirror profile warns, then renames instead of deleting.
+	press(m, "down", "d")
+	if m.confirm == nil || !m.confirm.warn {
+		t.Fatal("expected a mirror warning")
+	}
+	press(m, "y")
+	if _, ok := m.registry.Profile("gitlab"); ok {
+		t.Error("profile should be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(paths.Profiles, ".gitconfig-gitlab-deleted")); err != nil {
+		t.Error("gitconfig should be renamed with -deleted")
+	}
+	if _, ok := m.registry.Mirror("app"); ok {
+		t.Error("its mirror should be disabled")
+	}
+	saved, err := config.LoadRegistry(paths)
+	if err != nil || len(saved.ActiveProfiles()) != 1 {
+		t.Errorf("registry not saved: %v", err)
+	}
+}
