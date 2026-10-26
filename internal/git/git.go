@@ -86,8 +86,13 @@ func (r Repo) TopLevel() (string, error) {
 }
 
 // CurrentBranch returns the checked out branch name.
+// It also works in a repo without commits yet, where HEAD is unborn.
+// Funciona tambien en un repo vacio, sin commits.
 func (r Repo) CurrentBranch() (string, error) {
-	return r.run("rev-parse", "--abbrev-ref", "HEAD")
+	if branch, err := r.run("symbolic-ref", "--short", "HEAD"); err == nil {
+		return branch, nil
+	}
+	return r.run("rev-parse", "--abbrev-ref", "HEAD") // detached HEAD
 }
 
 // Head returns the full hash of HEAD.

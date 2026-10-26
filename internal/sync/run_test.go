@@ -133,3 +133,25 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 		t.Errorf("grouped message missing commits: %q", msg)
 	}
 }
+
+func TestRunIntoEmptyTarget(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("HOME", t.TempDir())
+	src, dst := t.TempDir(), t.TempDir()
+	initRepo(t, src)
+	initRepo(t, dst) // no commits yet
+	write(t, filepath.Join(src, "main.go"), "package main\n")
+	gitT(t, src, "add", ".")
+	gitT(t, src, "commit", "-q", "-m", "feat: first")
+
+	m := &config.Mirror{ID: "app", Source: config.Endpoint{Repo: src}, Target: config.Endpoint{Repo: dst}, CommitMode: config.CommitPerCommit}
+	out, err := Run(m, false)
+	if err != nil || out.Commits != 1 {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+	if msg := gitT(t, dst, "log", "-1", "--format=%s"); msg != "feat: first" {
+		t.Errorf("target message %q", msg)
+	}
+}
