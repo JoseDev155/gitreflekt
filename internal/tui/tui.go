@@ -250,7 +250,8 @@ func (m *model) View() string {
 		b.WriteString(m.form.view())
 		return frameStyle.Render(b.String())
 	case m.screen == screenHome:
-		b.WriteString(logo() + "\n\n")
+		b.WriteString(logo() + "\n")
+		b.WriteString(dimStyle.Render(wrap(i18n.T("app.tagline"))) + "\n\n")
 		b.WriteString(dimStyle.Render(i18n.T("status.summary", len(m.registry.ActiveProfiles()), len(m.registry.ActiveMirrors()))) + "\n\n")
 		b.WriteString(menu(homeItems(), m.cursor))
 	case m.screen == screenProfiles:

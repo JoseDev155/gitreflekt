@@ -58,6 +58,7 @@ func T(key string, args ...any) string {
 
 var messages = map[string]map[Lang]string{
 	"mirror.repaired":          {EN: "Hooks of mirror %q installed (post-commit and pre-push).", ES: "Hooks del espejo %q instalados (post-commit y pre-push)."},
+	"app.tagline": {EN: "Manage your Git profiles and mirror repositories between accounts, with the right identity and GPG signature on every commit.", ES: "Gestiona tus perfiles de Git y espeja repositorios entre cuentas, con la identidad y la firma GPG correctas en cada commit."},
 	"menu.mirrors":             {EN: "Mirrors", ES: "Espejos"},
 	"help.profiles":            {EN: "a add · e edit · d delete · m mirror · v show GPG · esc back", ES: "a agregar · e editar · d eliminar · m espejo · v ver GPG · esc volver"},
 	"help.mirrors":             {EN: "a add · s sync now · r remove · esc back", ES: "a agregar · s sincronizar · r quitar · esc volver"},
