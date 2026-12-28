@@ -131,6 +131,20 @@ func TestProfileAndMirrorFlow(t *testing.T) {
 	}
 }
 
+// AltGr characters arrive as runes with Alt set, typed or pasted by the terminal.
+func TestAltGrBackslashInPath(t *testing.T) {
+	f := newForm("t").text("dir", "Dir", "", "")
+	for _, r := range `C:\Users\me` {
+		res, _ := f.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: r == '\\'})
+		if res != formEditing {
+			t.Fatalf("%q closed the form", r)
+		}
+	}
+	if got := f.values()["dir"]; got != `C:\Users\me` {
+		t.Errorf("dir = %q", got)
+	}
+}
+
 func TestAltGrAtSignAndDefaultProfile(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

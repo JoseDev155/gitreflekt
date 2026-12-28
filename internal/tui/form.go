@@ -131,9 +131,9 @@ func (f *form) update(msg tea.Msg) (formResult, tea.Cmd) {
 		cur.input, cmd = cur.input.Update(msg)
 		return formEditing, cmd
 	}
-	// On Windows, AltGr arrives as Ctrl+Alt and Bubble Tea reports the
-	// resulting '@' as Ctrl+@, so type it ourselves.
-	// En Windows AltGr+Q (@) llega como Ctrl+@: se inserta el caracter.
+	// Bubble Tea >= 1.3.4 delivers AltGr characters as runes, but on Windows
+	// a left Ctrl+Alt '@' still arrives as Ctrl+@, so type it ourselves.
+	// En Windows, '@' con Ctrl+Alt izquierdo llega como Ctrl+@: se inserta el caracter.
 	if key.Type == tea.KeyCtrlAt && cur.options == nil {
 		key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'@'}}
 		msg = key

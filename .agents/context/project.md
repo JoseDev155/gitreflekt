@@ -78,7 +78,7 @@ Two sections:
 4. Preferences: language, default sync mode, GPG-agent assistant.
 5. Exit.
 
-TUI forms use `github.com/charmbracelet/bubbles/textinput` (Charm, same family as Bubble Tea). Known Windows quirk (Bubble Tea v1.1): AltGr+Q (`@`) arrives as Ctrl+@, so `internal/tui/form.go` converts it to `@`; non-key messages (clipboard paste) must be forwarded to the focused input. Keep both when touching the form.
+TUI forms use `github.com/charmbracelet/bubbles/textinput` (Charm, same family as Bubble Tea). Known Windows quirk: Bubble Tea v1.1 mangled AltGr characters (typed or pasted by the terminal): `\` was lost and `@` arrived as Ctrl+@. Keep Bubble Tea >= v1.3.4, which delivers them as runes; `internal/tui/form.go` still converts Ctrl+@ to `@`; non-key messages (clipboard paste) must be forwarded to the focused input. Keep both when touching the form.
 
 ## Typical use case
 
