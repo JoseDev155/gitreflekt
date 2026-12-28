@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 
 	"github.com/spf13/cobra"
 )
@@ -33,25 +32,17 @@ var cliTargets = map[string][]target{
 }
 
 func newBuildCmd() *cobra.Command {
-	var kind, option, out string
+	var option, out string
 	cmd := &cobra.Command{
 		Use:   "build",
 		Short: "Build GitReflekt binaries (run from the source tree)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			switch kind {
-			case "cli":
-				return buildCLI(option, out)
-			case "desktop":
-				return buildDesktop(option)
-			default:
-				return fmt.Errorf("unknown --type %q: use cli or desktop", kind)
-			}
+			return buildCLI(option, out)
 		},
 	}
-	cmd.Flags().StringVar(&kind, "type", "cli", "cli or desktop")
 	cmd.Flags().StringVar(&option, "option", "all", "all, windows, macos or linux")
-	cmd.Flags().StringVar(&out, "out", "dist", "output folder for CLI binaries")
+	cmd.Flags().StringVar(&out, "out", "dist", "output folder for the binaries")
 	return cmd
 }
 
@@ -81,19 +72,4 @@ func buildCLI(option, out string) error {
 		}
 	}
 	return nil
-}
-
-// buildDesktop runs Wails, which can only target the current OS.
-// Wails solo compila para el sistema operativo actual.
-func buildDesktop(option string) error {
-	current := map[string]string{"linux": "linux", "windows": "windows", "darwin": "macos"}[runtime.GOOS]
-	if option != "all" && option != current {
-		return fmt.Errorf("desktop builds only target the current OS (%s)", current)
-	}
-	if _, err := exec.LookPath("wails"); err != nil {
-		return fmt.Errorf("wails CLI not found: install it with `go install github.com/wailsapp/wails/v2/cmd/wails@latest`")
-	}
-	cmd := exec.Command("wails", "build")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
 }

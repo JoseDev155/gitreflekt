@@ -4,12 +4,11 @@ Single source of project information for the maintainer and for any agent (Claud
 
 ## Purpose
 
-Cross-platform (Windows, Linux, macOS) tool to manage multiple local Git identities (profiles) and mirror repositories between accounts that sign with different GPG keys, without `rsync` or shell scripts. One Go codebase exposes a CLI/TUI and a desktop GUI.
+Cross-platform (Windows, Linux, macOS) tool to manage multiple local Git identities (profiles) and mirror repositories between accounts that sign with different GPG keys, without `rsync` or shell scripts. The TUI is the only user interface; CLI commands remain for Git hooks and scripting. There is no desktop GUI.
 
 ## Stack
 
 - Go, Cobra (CLI), Bubble Tea + Lip Gloss (TUI)
-- Wails + Preact + JavaScript with Vite (desktop GUI)
 - Apache 2.0 (`LICENSE`, `NOTICE`, header in every `.go` file)
 - UI languages: English (default) and Spanish
 - No CI/CD for now
@@ -22,8 +21,6 @@ internal/config/    ~/.gitreflekt/, global .gitconfig, includeIf, mirrors.json
 internal/git/       Wrapper around the git binary (commit, push, log)
 internal/sync/      Native Go recursive copy engine (rsync replacement)
 internal/tui/       Bubble Tea models, views and state
-internal/desktop/   Bindings exposed to the Wails GUI
-frontend/           Wails frontend (Preact + Vite)
 scripts/            Dev utilities
 .agents/            Agent context and commands
 .github/ .gitlab/   Placeholders (.gitkeep); no workflows
@@ -52,7 +49,7 @@ Two sections:
 ## Commands
 
 - `gitreflekt run`: interactive TUI; the main menu shows a large "GitReflekt" logo.
-- `gitreflekt build --type=<cli|desktop> --option=<all|windows|macos|linux>`: `cli` cross-compiles via GOOS/GOARCH (`all` builds every CLI binary at once); `desktop` uses Wails and only targets the current OS.
+- `gitreflekt build --option=<all|windows|macos|linux>`: cross-compiles via GOOS/GOARCH (`all` builds every binary at once).
 - `gitreflekt sync --repo <name>`: run a mirror sync (invoked by the hook).
 - `gitreflekt profile add|list|delete`: manage profiles (`--default` registers the global ~/.gitconfig identity: if the file does not exist it is created from a template (gpg, commit signing, user, init.defaultBranch, core.autocrlf, aliases `s`/`lg` credited to Fernando Herrera, git-lfs filter), an existing file is never overwritten; `--gitconfig` adopts an existing profile file).
 - `gitreflekt mirrors add|list|remove|prune`: manage mirrors; `add` installs the post-commit and pre-push hooks, `repair` reinstalls them for every mirror, `prune` cleans stale registry entries.
@@ -92,7 +89,7 @@ Two accounts on different platforms form a mirror pair, and a third one is indep
 - Only work on `develop`. Never commit to or push `main`.
 - Code in English; comments in English and Spanish, few and necessary.
 - Idiomatic, self-documenting Go; explicit error handling.
-- Minimal external dependencies (Cobra, Bubble Tea, Lip Gloss, Wails).
+- Minimal external dependencies (Cobra, Bubble Tea, Lip Gloss).
 - User-facing text must be translatable (EN/ES).
 - `NOTICE` credits "Jose Ramos".
 
