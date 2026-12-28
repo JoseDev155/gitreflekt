@@ -15,10 +15,14 @@
 package main
 
 import (
+	"os"
+
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/JoseDev155/gitreflekt/internal/config"
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
+	"github.com/JoseDev155/gitreflekt/internal/tui"
 )
 
 // app holds state shared by every command after PersistentPreRunE.
@@ -38,10 +42,16 @@ func newRootCmd() *cobra.Command {
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			return a.load()
 		},
+		// Without a subcommand, open the TUI; scripts and pipes get the help.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+				return cmd.Help()
+			}
+			return tui.Run(a.paths, a.settings)
+		},
 	}
 	root.PersistentFlags().StringVar(&a.lang, "lang", "", "UI language: en or es (overrides config.toml)")
 	root.AddCommand(
-		newRunCmd(a),
 		newBuildCmd(),
 		newSyncCmd(a),
 		newProfileCmd(a),
@@ -49,6 +59,10 @@ func newRootCmd() *cobra.Command {
 		newGPGAgentCmd(),
 	)
 	return root
+}
+
+func isTerminal(f *os.File) bool {
+	return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())
 }
 
 func (a *app) load() error {
