@@ -22,45 +22,67 @@ import (
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
-// syncTags replicates the source tags whose commit is already mirrored.
-// Tags in the target are never moved or deleted.
-// Nunca mueve ni borra etiquetas del destino.
-func syncTags(m *config.Mirror, push bool, out *Outcome) error {
+// newTag is a target tag to create on commit.
+type newTag struct {
+	source git.Tag
+	name   string
+	commit string
+}
+
+// planTags lists the target tags to create and the source tags that cannot
+// be replicated.
+func planTags(m *config.Mirror) (create []newTag, skipped []string, err error) {
 	if m.LastSynced == "" {
-		return nil // nothing mirrored yet
+		return nil, nil, nil // nothing mirrored yet
 	}
 	src := git.Repo{Dir: m.Source.Repo}
 	dst := git.Repo{Dir: m.Target.Repo}
 	tags, err := src.Tags()
 	if err != nil {
-		return i18n.Errorf("err.source", err)
+		return nil, nil, i18n.Errorf("err.source", err)
 	}
-	if len(tags) > 0 {
-		mirrored, err := dst.Mirrored(MirrorBranch)
+	if len(tags) == 0 {
+		return nil, nil, nil
+	}
+	mirrored, err := dst.Mirrored(MirrorBranch)
+	if err != nil {
+		return nil, nil, i18n.Errorf("err.target", err)
+	}
+	for _, t := range tags {
+		commit, err := equivalent(src, t.Commit, mirrored, m.Exclude)
 		if err != nil {
+			return nil, nil, i18n.Errorf("err.source", err)
+		}
+		name := targetTag(m, t.Name)
+		existing, exists := dst.TagCommit(name)
+		switch {
+		case commit == "" || (exists && existing != commit):
+			skipped = append(skipped, t.Name)
+		case !exists:
+			create = append(create, newTag{source: t, name: name, commit: commit})
+		}
+	}
+	return create, skipped, nil
+}
+
+// syncTags replicates the source tags whose commit is already mirrored.
+// Tags in the target are never moved or deleted.
+// Nunca mueve ni borra etiquetas del destino.
+func syncTags(m *config.Mirror, push bool, out *Outcome) error {
+	src := git.Repo{Dir: m.Source.Repo}
+	dst := git.Repo{Dir: m.Target.Repo}
+	create, skipped, err := planTags(m)
+	if err != nil {
+		return err
+	}
+	out.TagsSkipped = skipped
+	for _, t := range create {
+		if err := dst.CopyTag(src, t.source, t.name, t.commit); err != nil {
 			return i18n.Errorf("err.target", err)
 		}
-		for _, t := range tags {
-			commit, err := equivalent(src, t.Commit, mirrored, m.Exclude)
-			if err != nil {
-				return i18n.Errorf("err.source", err)
-			}
-			name := targetTag(m, t.Name)
-			existing, exists := dst.TagCommit(name)
-			if commit == "" || (exists && existing != commit) {
-				out.TagsSkipped = append(out.TagsSkipped, t.Name)
-				continue
-			}
-			if exists {
-				continue
-			}
-			if err := dst.CopyTag(src, t, name, commit); err != nil {
-				return i18n.Errorf("err.target", err)
-			}
-			out.Tags++
-			if push {
-				m.PendingTags = append(m.PendingTags, name)
-			}
+		out.Tags++
+		if push {
+			m.PendingTags = append(m.PendingTags, t.name)
 		}
 	}
 	if !push {

@@ -416,3 +416,49 @@ func TestTagPushIsRetried(t *testing.T) {
 		t.Error("tag not pushed")
 	}
 }
+
+func TestMainIsMirroredFromAnyBranch(t *testing.T) {
+	m, src, dst := setup(t, map[string]string{"main.go": "old\n"})
+	work := func(want bool) {
+		t.Helper()
+		if got, err := HasWork(m, false); err != nil || got != want {
+			t.Errorf("HasWork = %v %v, want %v", got, err, want)
+		}
+	}
+	work(true)
+	gitT(t, src, "switch", "-q", "-c", "develop")
+	write(t, filepath.Join(src, "wip.txt"), "wip\n")
+	commit(t, src, "wip")
+	write(t, filepath.Join(src, "main.go"), "uncommitted\n")
+
+	if out, err := Run(m, Options{}); err != nil || out.Commits != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if files := gitT(t, dst, "ls-files"); files != "main.go" {
+		t.Errorf("only main must be mirrored, got %s", files)
+	}
+	if got := content(t, filepath.Join(dst, "main.go")); got != "package main" {
+		t.Errorf("main.go = %q", got)
+	}
+	if gitT(t, src, "branch", "--show-current") != "develop" || content(t, filepath.Join(src, "main.go")) != "uncommitted" {
+		t.Error("the source must not be touched")
+	}
+	work(false) // new commits on develop are not pending
+
+	gitT(t, src, "tag", "--no-sign", "v1", "main")
+	work(false)
+	m.Tags = true
+	work(true)
+	if _, err := Run(m, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	work(false)
+	gitT(t, src, "branch", "-f", "main", "develop")
+	work(true)
+
+	gitT(t, src, "branch", "-m", "main", "trunk")
+	work(false)
+	if out, err := Run(m, Options{}); err != nil || out.Skipped == "" {
+		t.Errorf("without main: %+v %v", out, err)
+	}
+}

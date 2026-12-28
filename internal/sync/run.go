@@ -128,25 +128,55 @@ func Run(m *config.Mirror, opts Options) (Outcome, error) {
 	return out, err
 }
 
+// HasWork reports whether Run would change anything, so hooks stay quiet
+// when nothing is pending, for example on commits to other branches.
+func HasWork(m *config.Mirror, push bool) (bool, error) {
+	src := git.Repo{Dir: m.Source.Repo}
+	if _, err := src.TopLevel(); err != nil {
+		return false, i18n.Errorf("err.source", err)
+	}
+	head, ok := src.BranchHead(MirrorBranch)
+	if !ok {
+		return false, nil
+	}
+	if push && (m.PendingPush || len(m.PendingTags) > 0) {
+		return true, nil
+	}
+	if head != m.LastSynced {
+		steps, err := plan(src, m, head)
+		if err != nil {
+			return false, i18n.Errorf("err.source", err)
+		}
+		if len(steps) > 0 {
+			return true, nil
+		}
+	}
+	if !m.Tags {
+		return false, nil
+	}
+	tags, _, err := planTags(m)
+	return len(tags) > 0, err
+}
+
 func syncBranch(m *config.Mirror, opts Options) (Outcome, error) {
 	var out Outcome
 	src := git.Repo{Dir: m.Source.Repo}
 	dst := git.Repo{Dir: m.Target.Repo}
 
-	branch, err := src.CurrentBranch()
-	if err != nil {
+	// Any branch may be checked out: commits are read from history.
+	// Puede haber otra rama activa: los commits se leen del historial.
+	if _, err := src.TopLevel(); err != nil {
 		return out, i18n.Errorf("err.source", err)
 	}
-	if branch != MirrorBranch {
-		out.Skipped = i18n.T("sync.otherBranch", branch, MirrorBranch)
+	head, ok := src.BranchHead(MirrorBranch)
+	if !ok {
+		out.Skipped = i18n.T("sync.noBranch", MirrorBranch)
 		return out, nil
 	}
-	if out.SourceHead, err = src.Head(); err != nil {
-		return out, i18n.Errorf("err.source", err)
-	}
+	out.SourceHead = head
 	if out.SourceHead == m.LastSynced {
 		if opts.Push && m.PendingPush {
-			err = pushTarget(dst, m, &out)
+			err := pushTarget(dst, m, &out)
 			return out, err
 		}
 		out.Skipped = i18n.T("sync.upToDate")

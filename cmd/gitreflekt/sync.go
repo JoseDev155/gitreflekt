@@ -58,8 +58,14 @@ func newSyncCmd(a *app) *cobra.Command {
 
 			var errs []error
 			for _, m := range targets {
-				if fromHook && !a.hookAllows(m) {
-					continue
+				if fromHook {
+					allowed, err := a.hookAllows(m)
+					if err != nil {
+						errs = append(errs, fmt.Errorf("%s: %w", m.ID, err))
+					}
+					if !allowed {
+						continue
+					}
 				}
 				opts := sync.Options{Push: m.Push && !noPush, AllowDelete: allowDelete}
 				out, err := sync.Run(m, opts)
@@ -92,18 +98,19 @@ func newSyncCmd(a *app) *cobra.Command {
 	return cmd
 }
 
-// hookAllows applies the mirror's sync mode (or the global default).
-func (a *app) hookAllows(m *config.Mirror) bool {
+// hookAllows applies the mirror's sync mode (or the global default). It never
+// asks when nothing is pending.
+func (a *app) hookAllows(m *config.Mirror) (bool, error) {
 	mode := m.SyncMode
 	if mode == "" {
 		mode = a.settings.SyncMode
 	}
-	switch mode {
-	case config.SyncAuto:
-		return true
-	case config.SyncAsk:
-		return confirmTTY(i18n.T("sync.ask", m.ID))
-	default:
-		return false
+	if mode == config.SyncManual {
+		return false, nil
 	}
+	pending, err := sync.HasWork(m, m.Push)
+	if err != nil || !pending {
+		return false, err
+	}
+	return mode == config.SyncAuto || confirmTTY(i18n.T("sync.ask", m.ID)), nil
 }

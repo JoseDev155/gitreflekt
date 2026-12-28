@@ -167,7 +167,7 @@ var messages = map[string]map[Lang]string{
 	"prune.done":             {EN: "Stale mirrors removed: %d.", ES: "Espejos obsoletos quitados: %d."},
 	"sync.upToDate":          {EN: "already up to date", ES: "ya está al día"},
 	"sync.onlyOwn":           {EN: "only GitReflekt commits are pending", ES: "solo hay commits de GitReflekt pendientes"},
-	"sync.otherBranch":       {EN: "source is on %q, only %q is mirrored", ES: "el origen está en %q y solo se replica %q"},
+	"sync.noBranch":          {EN: "the source has no %q branch", ES: "el origen no tiene la rama %q"},
 	"sync.askDelete": {
 		EN: "The first sync of %q deletes %d file(s) from the target that are not in the source:\n%s\nThey stay in the Git history of the target.",
 		ES: "La primera sincronización de %q borra %d archivo(s) del destino que no están en el origen:\n%s\nSeguirán en el historial de Git del destino.",

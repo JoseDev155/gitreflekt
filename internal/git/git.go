@@ -100,6 +100,12 @@ func (r Repo) Head() (string, error) {
 	return r.run("rev-parse", "HEAD")
 }
 
+// BranchHead returns the commit branch points to, whatever is checked out.
+func (r Repo) BranchHead(branch string) (hash string, ok bool) {
+	hash, err := r.run("rev-parse", "-q", "--verify", "refs/heads/"+branch+"^{commit}")
+	return hash, err == nil
+}
+
 // Message returns the full commit message of rev.
 func (r Repo) Message(rev string) (string, error) {
 	return r.run("log", "-1", "--format=%B", rev)
