@@ -21,7 +21,7 @@ internal/config/    ~/.gitreflekt/, global .gitconfig, includeIf, mirrors.json
 internal/git/       Wrapper around the git binary (commit, push, log)
 internal/sync/      Native Go recursive copy engine (rsync replacement)
 internal/tui/       Bubble Tea models, views and state
-scripts/            Dev utilities
+assets/             Logo and README images
 .agents/            Agent context and commands
 .github/ .gitlab/   Placeholders (.gitkeep); no workflows
 ```
