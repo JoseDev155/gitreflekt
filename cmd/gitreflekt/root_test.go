@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestSpanishHelp(t *testing.T) {
 			t.Errorf("%s: help not translated: %q", c.CommandPath(), c.Short)
 		}
 		usage := c.UsageString()
-		for _, text := range []string{"Usage:", "Flags:", "Commands:", "help for", "(default ", "[flags]", "[command]"} {
+		for _, text := range []string{"Usage:", "Flags:", "Commands:", "help for", "version for", "(default ", "[flags]", "[command]"} {
 			if strings.Contains(usage, text) {
 				t.Errorf("%s: %q left in English", c.CommandPath(), text)
 			}
@@ -81,6 +82,7 @@ func TestSpanishErrors(t *testing.T) {
 		"necesita 1 argumento(s)":      {"profile", "add"},
 		"argumento inesperado":         {"profile", "list", "x"},
 		"faltan opciones obligatorias": {"mirrors", "add", "x"},
+		"se esperaba on u off":         {"mirrors", "tags", "x", "maybe"},
 		"usa --repo <id> o --all":      {"sync"},
 		"no se encontró el perfil":     {"profile", "delete", "x"},
 		"ningún perfil eliminado":      {"profile", "restore", "x"},
@@ -101,5 +103,14 @@ func walk(cmd *cobra.Command, f func(*cobra.Command)) {
 	f(cmd)
 	for _, sub := range cmd.Commands() {
 		walk(sub, f)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	for _, flag := range []string{"--version", "-v"} {
+		out, err := execute(t, flag)
+		if err != nil || !strings.HasPrefix(out, "gitreflekt ") || !strings.Contains(out, runtime.GOOS) {
+			t.Errorf("%s: %q %v", flag, out, err)
+		}
 	}
 }

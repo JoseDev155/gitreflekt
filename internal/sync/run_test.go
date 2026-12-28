@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -312,5 +313,106 @@ func TestFailedPushIsRetried(t *testing.T) {
 	}
 	if out, err = Run(m, Options{Push: true}); err != nil || out.Skipped == "" {
 		t.Errorf("nothing left to push: %+v %v", out, err)
+	}
+}
+
+func TestTagsAreReplicated(t *testing.T) {
+	m, src, dst := setup(t, map[string]string{"README.md": "big\n"})
+	m.Target.Subdir, m.Exclude = "app", []string{"*.log"}
+	gitT(t, src, "tag", "--no-sign", "light")
+	if _, err := Run(m, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if tags := gitT(t, dst, "tag"); tags != "" {
+		t.Fatalf("tags are opt-in, got %q", tags)
+	}
+
+	m.Tags = true
+	write(t, filepath.Join(src, "a.txt"), "a\n")
+	commit(t, src, "add a")
+	write(t, filepath.Join(src, "x.log"), "excluded\n")
+	commit(t, src, "only excluded files") // no target commit of its own
+	gitT(t, src, "tag", "--no-sign", "-a", "v1", "-m", "Release 1\n\n# notes")
+	out, err := Run(m, Options{})
+	if err != nil || out.Tags != 2 || len(out.TagsSkipped) != 0 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if got, want := gitT(t, dst, "rev-parse", "app/v1^{commit}"), gitT(t, dst, "rev-parse", "main"); m.ID != "app" || got != want {
+		t.Errorf("app/v1 on %s, want %s", got, want)
+	}
+	if got, want := gitT(t, dst, "rev-parse", "app/light"), gitT(t, dst, "rev-parse", "main~1"); got != want {
+		t.Errorf("app/light on %s, want %s", got, want)
+	}
+	const format = "--format=%(objecttype) %(taggerdate:iso-strict) %(contents)"
+	if got, want := gitT(t, dst, "for-each-ref", format, "refs/tags/app/v1"), gitT(t, src, "for-each-ref", format, "refs/tags/v1"); got != want {
+		t.Errorf("tag differs:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Same size apart from the longer name: the final line break, which the
+	// signature needs, is kept.
+	size := func(dir, name string) int {
+		n, err := strconv.Atoi(gitT(t, dir, "cat-file", "-s", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got, want := size(dst, "app/v1"), size(src, "v1")+len("app/"); got != want {
+		t.Errorf("tag object size %d, want %d", got, want)
+	}
+
+	// A tag moved in the source is reported, never moved in the target. A tag
+	// on work that is not in main waits.
+	before := gitT(t, dst, "rev-parse", "app/v1")
+	gitT(t, src, "tag", "--no-sign", "-f", "v1", "main~2")
+	gitT(t, src, "switch", "-q", "-c", "develop")
+	write(t, filepath.Join(src, "wip.txt"), "wip\n")
+	commit(t, src, "wip")
+	gitT(t, src, "tag", "--no-sign", "wip")
+	out, err = Run(m, Options{})
+	if err != nil || out.Tags != 0 || strings.Join(out.TagsSkipped, " ") != "v1 wip" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if gitT(t, dst, "rev-parse", "app/v1") != before {
+		t.Error("target tag was moved")
+	}
+}
+
+func TestTagsInGroupedModeNeedAnExactCommit(t *testing.T) {
+	m, src, _ := setup(t, map[string]string{"main.go": "old\n"})
+	m.Tags, m.CommitMode = true, config.CommitGrouped
+	if _, err := Run(m, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one", "two"} {
+		write(t, filepath.Join(src, name), name)
+		commit(t, src, name)
+		gitT(t, src, "tag", "--no-sign", name)
+	}
+	out, err := Run(m, Options{})
+	if err != nil || out.Tags != 1 || strings.Join(out.TagsSkipped, " ") != "one" {
+		t.Errorf("%+v %v", out, err)
+	}
+}
+
+func TestTagPushIsRetried(t *testing.T) {
+	m, src, dst := setup(t, map[string]string{"main.go": "old\n"})
+	if _, err := Run(m, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	m.Tags = true
+	gitT(t, src, "tag", "--no-sign", "v1")
+	if _, err := Run(m, Options{Push: true}); err == nil || len(m.PendingTags) != 1 {
+		t.Fatalf("push should fail and stay pending: %v %v", m.PendingTags, err)
+	}
+	remote := t.TempDir()
+	gitT(t, remote, "init", "-q", "--bare", "-b", "main")
+	gitT(t, dst, "remote", "add", "origin", remote)
+	out, err := Run(m, Options{Push: true})
+	if err != nil || !out.TagsPushed || len(m.PendingTags) != 0 {
+		t.Fatalf("retry: %+v %v", out, err)
+	}
+	if gitT(t, remote, "tag") != "v1" {
+		t.Error("tag not pushed")
 	}
 }

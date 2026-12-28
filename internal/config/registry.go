@@ -66,7 +66,10 @@ type Mirror struct {
 	LastSynced string     `json:"last_synced,omitempty"`
 	// PendingPush is set while target commits still have to be pushed.
 	PendingPush bool `json:"pending_push,omitempty"`
-	Deleted     bool `json:"deleted,omitempty"`
+	// Tags replicates source tags; PendingTags still have to be pushed.
+	Tags        bool     `json:"tags,omitempty"`
+	PendingTags []string `json:"pending_tags,omitempty"`
+	Deleted     bool     `json:"deleted,omitempty"`
 }
 
 // Registry is the content of mirrors.json.

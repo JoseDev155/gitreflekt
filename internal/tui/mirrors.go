@@ -55,6 +55,10 @@ func (m *model) mirrorsKey(key string) tea.Cmd {
 	switch key {
 	case "S":
 		return m.syncAll()
+	case "t":
+		if ok {
+			m.toggleTags(mir)
+		}
 	case "h":
 		m.repairMirrors()
 	case "p":
@@ -105,7 +109,8 @@ func (m *model) openMirrorForm(source string) {
 		choice("commit", i18n.T("field.commitMode"), []string{string(config.CommitPerCommit), string(config.CommitGrouped)}, string(config.CommitPerCommit)).
 		choice("sync", i18n.T("field.syncMode"), syncModes(), i18n.T("form.globalDefault")).
 		text("exclude", i18n.T("field.exclude"), "", "dist/, *.log").
-		choice("push", i18n.T("field.push"), yesNo(), i18n.T("yes"))
+		choice("push", i18n.T("field.push"), yesNo(), i18n.T("yes")).
+		choice("tags", i18n.T("field.tags"), yesNo(), i18n.T("no"))
 }
 
 func (m *model) addMirror(v map[string]string) (string, error) {
@@ -133,6 +138,7 @@ func (m *model) addMirror(v map[string]string) (string, error) {
 		SyncMode:   config.SyncMode(mode),
 		Exclude:    exclude,
 		Push:       v["push"] == i18n.T("yes"),
+		Tags:       v["tags"] == i18n.T("yes"),
 	})
 	if err != nil {
 		return "", err
@@ -171,6 +177,18 @@ func (m *model) restoreMirror(id string) {
 	}
 	m.goTo(screenMirrors)
 	m.notice = i18n.T("mirror.restored", id)
+}
+
+func (m *model) toggleTags(mir *config.Mirror) {
+	mir.Tags = !mir.Tags
+	if m.err = m.save(); m.err != nil {
+		mir.Tags = !mir.Tags
+		return
+	}
+	m.notice = i18n.T("mirror.tagsOff", mir.ID)
+	if mir.Tags {
+		m.notice = i18n.T("mirror.tagsOn", mir.ID)
+	}
 }
 
 func (m *model) repairMirrors() {
@@ -354,7 +372,11 @@ func (m *model) mirrorsView() string {
 		if len(mir.LastSynced) >= 7 {
 			last = mir.LastSynced[:7]
 		}
-		fmt.Fprintf(w, "%s\t%s → %s\t%s\t%s\t%s\n", mir.ID, mir.Source.Profile, target, mir.CommitMode, mode, last)
+		tags := ""
+		if mir.Tags {
+			tags = "tags"
+		}
+		fmt.Fprintf(w, "%s\t%s → %s\t%s\t%s\t%s\t%s\n", mir.ID, mir.Source.Profile, target, mir.CommitMode, mode, last, tags)
 	}
 	w.Flush()
 	lines := strings.Split(strings.TrimRight(rows.String(), "\n"), "\n")

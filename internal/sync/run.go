@@ -34,13 +34,18 @@ type Outcome struct {
 	Copy       Result // accumulated over every replayed commit
 	Commits    int    // target commits created
 	Pushed     bool
-	SourceHead string
+	Tags       int // target tags created
+	TagsPushed bool
+	// TagsSkipped are source tags without an equivalent target commit, or
+	// whose name is already used in the target for another commit.
+	TagsSkipped []string
+	SourceHead  string
 }
 
 // Summary formats the outcome for humans, in the active language.
 func (o Outcome) Summary(id string) string {
 	if o.Skipped != "" {
-		return i18n.T("sync.skipped", id, o.Skipped)
+		return i18n.T("sync.skipped", id, o.Skipped) + o.tagSummary()
 	}
 	extra := ""
 	if o.Commits > 0 {
@@ -49,7 +54,26 @@ func (o Outcome) Summary(id string) string {
 	if o.Pushed {
 		extra += i18n.T("sync.pushed")
 	}
-	return i18n.T("sync.done", id, len(o.Copy.Copied), len(o.Copy.Deleted), o.Copy.Unchanged, extra)
+	return i18n.T("sync.done", id, len(o.Copy.Copied), len(o.Copy.Deleted), o.Copy.Unchanged, extra) + o.tagSummary()
+}
+
+func (o Outcome) tagSummary() string {
+	const limit = 5
+	s := ""
+	if o.Tags > 0 {
+		s += i18n.T("sync.tags", o.Tags)
+	}
+	if o.TagsPushed {
+		s += i18n.T("sync.tagsPushed")
+	}
+	if n := len(o.TagsSkipped); n > 0 {
+		names := strings.Join(o.TagsSkipped[:min(n, limit)], ", ")
+		if n > limit {
+			names += ", ..."
+		}
+		s += i18n.T("sync.tagsSkipped", names)
+	}
+	return s
 }
 
 // Options changes how Run behaves.
@@ -97,6 +121,14 @@ type step struct {
 // has not committed there are never lost.
 // El destino debe estar limpio y un paso fallido se deshace.
 func Run(m *config.Mirror, opts Options) (Outcome, error) {
+	out, err := syncBranch(m, opts)
+	if err == nil && m.Tags {
+		err = syncTags(m, opts.Push, &out)
+	}
+	return out, err
+}
+
+func syncBranch(m *config.Mirror, opts Options) (Outcome, error) {
 	var out Outcome
 	src := git.Repo{Dir: m.Source.Repo}
 	dst := git.Repo{Dir: m.Target.Repo}

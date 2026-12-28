@@ -38,6 +38,7 @@ func newRootCmd() *cobra.Command {
 		Use:           "gitreflekt",
 		Short:         i18n.T("cli.root"),
 		Args:          rootArgs,
+		Version:       version(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {

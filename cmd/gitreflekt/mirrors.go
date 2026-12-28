@@ -32,7 +32,7 @@ func newMirrorsCmd(a *app) *cobra.Command {
 		Aliases: []string{"mirror"},
 		Short:   i18n.T("cli.mirrors"),
 	}
-	cmd.AddCommand(newMirrorAddCmd(a), newMirrorListCmd(a), newMirrorRemoveCmd(a), newMirrorPruneCmd(a), newMirrorRepairCmd(a), newMirrorRestoreCmd(a))
+	cmd.AddCommand(newMirrorAddCmd(a), newMirrorListCmd(a), newMirrorRemoveCmd(a), newMirrorPruneCmd(a), newMirrorRepairCmd(a), newMirrorRestoreCmd(a), newMirrorTagsCmd(a))
 	return cmd
 }
 
@@ -78,6 +78,7 @@ func newMirrorAddCmd(a *app) *cobra.Command {
 	f.StringVar(&syncMode, "sync-mode", "", i18n.T("flag.syncMode"))
 	f.StringSliceVar(&m.Exclude, "exclude", nil, i18n.T("flag.exclude"))
 	f.BoolVar(&m.Push, "push", true, i18n.T("flag.push"))
+	f.BoolVar(&m.Tags, "tags", false, i18n.T("flag.tags"))
 	return cmd
 }
 
@@ -195,6 +196,39 @@ func newMirrorRestoreCmd(a *app) *cobra.Command {
 				return err
 			}
 			fmt.Println(i18n.T("mirror.restored", m.ID))
+			return nil
+		},
+	}
+}
+
+func newMirrorTagsCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:       "tags <id> <on|off>",
+		Short:     i18n.T("cli.mirrors.tags"),
+		Args:      exactArgs(2),
+		ValidArgs: []string{"on", "off"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, value := args[0], args[1]
+			if value != "on" && value != "off" {
+				return i18n.Errorf("err.onOff", value)
+			}
+			r, err := a.registry()
+			if err != nil {
+				return err
+			}
+			m, ok := r.Mirror(id)
+			if !ok {
+				return i18n.Errorf("err.mirrorNotFound", id)
+			}
+			m.Tags = value == "on"
+			if err := a.save(r); err != nil {
+				return err
+			}
+			if m.Tags {
+				fmt.Println(i18n.T("mirror.tagsOn", id))
+			} else {
+				fmt.Println(i18n.T("mirror.tagsOff", id))
+			}
 			return nil
 		},
 	}

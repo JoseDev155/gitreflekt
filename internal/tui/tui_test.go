@@ -239,6 +239,15 @@ func TestMirrorMaintenanceAndRestore(t *testing.T) {
 		t.Fatalf("notice = %q err = %v", m.notice, m.err)
 	}
 
+	press(m, "t")
+	if first, _ := reg.Mirror("one"); !first.Tags || !strings.Contains(m.View(), "tags") {
+		t.Error("t should turn tag replication on")
+	}
+	press(m, "t")
+	if first, _ := reg.Mirror("one"); first.Tags {
+		t.Error("t should turn tag replication off again")
+	}
+
 	press(m, "h")
 	if m.err != nil || strings.Count(m.notice, "installed") != 2 {
 		t.Errorf("repair: notice = %q err = %v", m.notice, m.err)
