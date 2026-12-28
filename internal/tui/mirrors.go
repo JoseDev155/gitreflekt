@@ -220,15 +220,20 @@ func (m *model) askPrune(stale []config.Mirror, removed int) {
 }
 
 type syncDoneMsg struct {
+	pending   []*sync.DeletionError // first syncs waiting for approval
 	summaries []string
+	earlier   []string // results shown before an approval
 	err       error
 }
 
 // syncExec runs one or more syncs while the terminal is released.
 type syncExec struct {
-	mirrors   []*config.Mirror
-	summaries []string
-	stdout    io.Writer
+	allowDelete bool
+	earlier     []string
+	pending     []*sync.DeletionError
+	mirrors     []*config.Mirror
+	summaries   []string
+	stdout      io.Writer
 }
 
 // Run syncs every mirror; a failing one does not stop the others.
@@ -236,7 +241,12 @@ func (e *syncExec) Run() error {
 	var errs []error
 	for _, mir := range e.mirrors {
 		fmt.Fprintln(e.stdout, i18n.T("sync.running", mir.ID))
-		out, err := sync.Run(mir, mir.Push)
+		out, err := sync.Run(mir, sync.Options{Push: mir.Push, AllowDelete: e.allowDelete})
+		var del *sync.DeletionError
+		if errors.As(err, &del) {
+			e.pending = append(e.pending, del)
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", mir.ID, err))
 			continue
@@ -252,10 +262,13 @@ func (e *syncExec) SetStderr(io.Writer)   {}
 
 // startSync releases the terminal so GPG pinentry can prompt.
 func (m *model) startSync(mirrors ...*config.Mirror) tea.Cmd {
+	return m.runSync(&syncExec{mirrors: mirrors, stdout: io.Discard})
+}
+
+func (m *model) runSync(e *syncExec) tea.Cmd {
 	m.busy = true
-	e := &syncExec{mirrors: mirrors, stdout: io.Discard}
 	return tea.Exec(e, func(err error) tea.Msg {
-		return syncDoneMsg{summaries: e.summaries, err: err}
+		return syncDoneMsg{summaries: e.summaries, pending: e.pending, earlier: e.earlier, err: err}
 	})
 }
 
@@ -275,10 +288,44 @@ func (m *model) syncAll() tea.Cmd {
 
 func (m *model) finishSync(done syncDoneMsg) tea.Cmd {
 	m.busy = false
-	m.notice = strings.Join(done.summaries, "\n")
+	m.notice = strings.Join(append(done.earlier, done.summaries...), "\n")
 	// LastSynced may have advanced even on error, so always save.
 	m.err = errors.Join(done.err, m.save())
+	m.askDeletions(done.pending, nil)
 	return nil
+}
+
+// askDeletions asks about each first sync that deletes target files, then
+// runs the approved ones together.
+func (m *model) askDeletions(pending []*sync.DeletionError, approved []*config.Mirror) {
+	if len(pending) == 0 {
+		if len(approved) > 0 {
+			var earlier []string
+			if m.notice != "" {
+				earlier = []string{m.notice}
+			}
+			m.next = m.runSync(&syncExec{mirrors: approved, allowDelete: true, earlier: earlier, stdout: io.Discard})
+		}
+		return
+	}
+	del, rest := pending[0], pending[1:]
+	notice, syncErr := m.notice, m.err // keep the results of the other mirrors
+	m.confirm = &confirmation{
+		text: i18n.T("sync.askDelete", del.ID, len(del.Files), del.Preview()),
+		warn: true,
+		action: func(m *model) (string, error) {
+			if mir, ok := m.registry.Mirror(del.ID); ok {
+				approved = append(approved, mir)
+			}
+			m.notice, m.err = notice, syncErr
+			m.askDeletions(rest, approved)
+			return notice, syncErr
+		},
+		decline: func(m *model) {
+			m.notice, m.err = notice, syncErr
+			m.askDeletions(rest, approved)
+		},
+	}
 }
 
 func (m *model) mirrorsView() string {

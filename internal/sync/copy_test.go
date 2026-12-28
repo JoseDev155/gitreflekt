@@ -40,8 +40,10 @@ func TestCopyMirrorsAndDeletes(t *testing.T) {
 	write(t, filepath.Join(dst, ".git/HEAD"), "keep")
 	write(t, filepath.Join(dst, "keep.log"), "excluded")
 
+	write(t, filepath.Join(dst, "private.env"), "untracked")
+	tracked := []string{"a.txt", "stale/old.txt", "keep.log"}
 	files := []string{"a.txt", "dir/b.txt", "node_modules/x.js", "missing.txt"}
-	res, err := Copy(src, dst, files, []string{"*.log"})
+	res, err := Copy(src, dst, files, tracked, []string{"*.log"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +53,7 @@ func TestCopyMirrorsAndDeletes(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dst, "a.txt")); string(b) != "new" {
 		t.Errorf("a.txt = %q", b)
 	}
-	for _, p := range []string{".git/HEAD", "keep.log"} {
+	for _, p := range []string{".git/HEAD", "keep.log", "private.env"} {
 		if _, err := os.Stat(filepath.Join(dst, p)); err != nil {
 			t.Errorf("%s should be kept: %v", p, err)
 		}
@@ -62,7 +64,7 @@ func TestCopyMirrorsAndDeletes(t *testing.T) {
 		}
 	}
 
-	res, err = Copy(src, dst, files, []string{"*.log"})
+	res, err = Copy(src, dst, files, tracked, []string{"*.log"})
 	if err != nil {
 		t.Fatal(err)
 	}

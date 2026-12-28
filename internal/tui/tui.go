@@ -76,6 +76,7 @@ type model struct {
 	editing string // label of the profile being edited
 	confirm *confirmation
 	busy    bool
+	next    tea.Cmd // command to run after a confirmation
 	notice  string
 	err     error
 }
@@ -112,7 +113,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.confirm != nil {
 		m.answer(i18n.Yes(key.String()))
-		return m, nil
+		cmd := m.next
+		m.next = nil
+		return m, cmd
 	}
 
 	switch key.String() {

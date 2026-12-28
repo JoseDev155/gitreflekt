@@ -166,11 +166,55 @@ func (r Repo) Export(rev, dir string) ([]string, error) {
 
 // HasChanges reports whether pathspec has uncommitted changes.
 func (r Repo) HasChanges(pathspec string) (bool, error) {
-	out, err := r.run("status", "--porcelain", "--", pathspec)
+	out, err := r.run("status", "--porcelain", "--untracked-files=all", "--", pathspec)
 	if err != nil {
 		return false, err
 	}
 	return out != "", nil
+}
+
+// IsClean reports whether pathspec has no uncommitted or untracked files and
+// nothing is staged anywhere in the repo. Ignored files do not count.
+func (r Repo) IsClean(pathspec string) (bool, error) {
+	changed, err := r.HasChanges(pathspec)
+	if err != nil || changed {
+		return false, err
+	}
+	staged, err := r.run("diff", "--cached", "--name-only")
+	return staged == "", err
+}
+
+// Tracked returns the files under pathspec that are in the index, relative
+// to the repo folder.
+func (r Repo) Tracked(pathspec string) ([]string, error) {
+	return r.list("ls-files", "-z", "--", pathspec)
+}
+
+// Untracked returns the files under pathspec that git would add.
+func (r Repo) Untracked(pathspec string) ([]string, error) {
+	return r.list("ls-files", "-z", "--others", "--exclude-standard", "--", pathspec)
+}
+
+func (r Repo) list(args ...string) ([]string, error) {
+	out, err := r.run(args...)
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(out, func(c rune) bool { return c == 0 }), nil
+}
+
+// Restore puts the files of pathspec back as they are in HEAD. Untracked
+// files are left alone.
+func (r Repo) Restore(pathspec string) error {
+	if _, err := r.run("reset", "-q", "--", pathspec); err != nil {
+		return err
+	}
+	tracked, err := r.Tracked(pathspec)
+	if err != nil || len(tracked) == 0 {
+		return err
+	}
+	_, err = r.run("checkout", "-q", "HEAD", "--", pathspec)
+	return err
 }
 
 // CommitAll stages pathspec and commits it. Hooks in the repo see EnvSync.

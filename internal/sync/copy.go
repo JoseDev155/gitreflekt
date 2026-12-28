@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -36,6 +37,7 @@ var AlwaysExcluded = []string{".git/", "node_modules/"}
 type Result struct {
 	Copied    []string
 	Deleted   []string
+	Kept      []string // untracked target files left alone
 	Unchanged int
 }
 
@@ -44,13 +46,40 @@ func (r Result) Changed() bool {
 	return len(r.Copied) > 0 || len(r.Deleted) > 0
 }
 
+// foldCase is true where file names usually ignore case.
+var foldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
+// fileSet is a set of slash-separated paths that follows the case rules of
+// the file system.
+type fileSet map[string]bool
+
+func newFileSet(files []string) fileSet {
+	s := make(fileSet, len(files))
+	for _, f := range files {
+		s.add(f)
+	}
+	return s
+}
+
+func (s fileSet) add(f string)      { s[foldName(f)] = true }
+func (s fileSet) has(f string) bool { return s[foldName(f)] }
+
+func foldName(f string) string {
+	if foldCase {
+		return strings.ToLower(f)
+	}
+	return f
+}
+
 // Copy makes dst mirror the listed files of src. files are slash-separated
-// paths relative to src (as listed by git). Files in dst that are not in
-// the list are deleted, except excluded ones.
-func Copy(src, dst string, files []string, exclude []string) (Result, error) {
+// paths relative to src (as listed by git). tracked are the files git has
+// committed in dst: only those are ever replaced or deleted, so everything
+// Copy removes can be recovered from history.
+// Solo se reemplaza o borra lo que git ya tiene guardado en el destino.
+func Copy(src, dst string, files, tracked, exclude []string) (Result, error) {
 	var res Result
 	patterns := append(append([]string{}, AlwaysExcluded...), exclude...)
-	keep := make(map[string]bool, len(files))
+	known := newFileSet(tracked)
 
 	sort.Strings(files)
 	for _, rel := range files {
@@ -68,7 +97,6 @@ func Copy(src, dst string, files []string, exclude []string) (Result, error) {
 		if info.IsDir() {
 			continue // submodule placeholder
 		}
-		keep[rel] = true
 		to := filepath.Join(dst, filepath.FromSlash(rel))
 		same, err := sameFile(from, to, info)
 		if err != nil {
@@ -78,60 +106,61 @@ func Copy(src, dst string, files []string, exclude []string) (Result, error) {
 			res.Unchanged++
 			continue
 		}
+		if _, err := os.Lstat(to); err == nil && !known.has(rel) {
+			res.Kept = append(res.Kept, rel) // the target's own ignored file
+			continue
+		}
+		// Listed first so a failed copy can be undone too.
+		res.Copied = append(res.Copied, rel)
 		if err := copyEntry(from, to, info); err != nil {
 			return res, err
 		}
-		res.Copied = append(res.Copied, rel)
 	}
 
-	deleted, err := prune(dst, keep, patterns)
-	res.Deleted = deleted
-	return res, err
-}
-
-// prune deletes files under dst that are not in keep, then empty folders.
-func prune(dst string, keep map[string]bool, patterns []string) ([]string, error) {
-	var deleted, dirs []string
-	err := filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+	for _, rel := range obsolete(files, tracked, exclude) {
+		p := filepath.Join(dst, filepath.FromSlash(rel))
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
+			continue // already gone, or a submodule
+		}
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) && p == dst {
-				return filepath.SkipAll
-			}
-			return err
-		}
-		rel, err := filepath.Rel(dst, p)
-		if err != nil || rel == "." {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if Excluded(rel+"/", patterns) {
-				return filepath.SkipDir
-			}
-			dirs = append(dirs, p)
-			return nil
-		}
-		if keep[rel] || Excluded(rel, patterns) {
-			return nil
+			return res, err
 		}
 		if err := os.Remove(p); err != nil {
-			return err
+			return res, err
 		}
-		deleted = append(deleted, rel)
-		return nil
-	})
-	if err != nil {
-		return deleted, err
+		res.Deleted = append(res.Deleted, rel)
+		removeEmptyParents(dst, p)
 	}
-	// Deepest first so parents become empty before we reach them.
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if entries, err := os.ReadDir(dirs[i]); err == nil && len(entries) == 0 {
-			if err := os.Remove(dirs[i]); err != nil {
-				return deleted, err
-			}
+	return res, nil
+}
+
+// obsolete returns the tracked target files that the source does not have.
+func obsolete(files, tracked, exclude []string) []string {
+	patterns := append(append([]string{}, AlwaysExcluded...), exclude...)
+	keep := make(fileSet, len(files))
+	for _, f := range files {
+		if !Excluded(f, patterns) {
+			keep.add(f)
 		}
 	}
-	return deleted, nil
+	var out []string
+	for _, f := range tracked {
+		if !keep.has(f) && !Excluded(f, patterns) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// removeEmptyParents removes the folders of p that became empty, below root.
+func removeEmptyParents(root, p string) {
+	root = filepath.Clean(root)
+	for dir := filepath.Dir(p); dir != root && strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil { // fails when not empty
+			return
+		}
+	}
 }
 
 // Excluded reports whether rel matches any pattern. A pattern ending in "/"

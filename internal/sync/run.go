@@ -15,6 +15,7 @@
 package sync
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,34 @@ func (o Outcome) Summary(id string) string {
 	return i18n.T("sync.done", id, len(o.Copy.Copied), len(o.Copy.Deleted), o.Copy.Unchanged, extra)
 }
 
+// Options changes how Run behaves.
+type Options struct {
+	Push bool
+	// AllowDelete accepts that the first sync deletes target files.
+	AllowDelete bool
+}
+
+// DeletionError stops a first sync that would delete files committed in the
+// target. Nothing was changed; run again with AllowDelete to accept.
+type DeletionError struct {
+	ID    string
+	Files []string
+}
+
+func (e *DeletionError) Error() string {
+	return i18n.T("err.deletion", len(e.Files), e.ID)
+}
+
+// Preview lists the first files that would be deleted.
+func (e *DeletionError) Preview() string {
+	const limit = 8
+	lines := e.Files
+	if len(lines) > limit {
+		lines = append(append([]string{}, lines[:limit]...), i18n.T("sync.more", len(e.Files)-limit))
+	}
+	return "  " + strings.Join(lines, "\n  ")
+}
+
 // step is one target commit: the source tree to copy and its message.
 type step struct {
 	rev     string
@@ -63,7 +92,11 @@ type step struct {
 // pending message. Target commits are signed by the target identity.
 // It advances m.LastSynced after each commit; the caller saves the registry.
 // En modo per-commit cada commit de origen genera un commit en destino.
-func Run(m *config.Mirror, push bool) (Outcome, error) {
+//
+// The target must be clean, and a failed step is undone, so files the user
+// has not committed there are never lost.
+// El destino debe estar limpio y un paso fallido se deshace.
+func Run(m *config.Mirror, opts Options) (Outcome, error) {
 	var out Outcome
 	src := git.Repo{Dir: m.Source.Repo}
 	dst := git.Repo{Dir: m.Target.Repo}
@@ -80,6 +113,10 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 		return out, i18n.Errorf("err.source", err)
 	}
 	if out.SourceHead == m.LastSynced {
+		if opts.Push && m.PendingPush {
+			err = pushTarget(dst, m, &out)
+			return out, err
+		}
 		out.Skipped = i18n.T("sync.upToDate")
 		return out, nil
 	}
@@ -100,46 +137,48 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 	if err != nil {
 		return out, err
 	}
-	pathspec := filepath.ToSlash(m.Target.Subdir)
-	if pathspec == "" {
-		pathspec = "."
+	pathspec := filepath.ToSlash(filepath.Clean(m.Target.Subdir)) // "" becomes "."
+	if clean, err := dst.IsClean(pathspec); err != nil {
+		return out, i18n.Errorf("err.target", err)
+	} else if !clean {
+		return out, i18n.Errorf("err.targetDirty", targetDir)
 	}
 
 	firstSync := m.LastSynced == ""
 	for _, s := range steps {
-		res, err := replay(src, s.rev, targetDir, m.Exclude)
-		out.Copy.Copied = append(out.Copy.Copied, res.Copied...)
-		out.Copy.Deleted = append(out.Copy.Deleted, res.Deleted...)
-		out.Copy.Unchanged = res.Unchanged
+		t := target{repo: dst, dir: targetDir, pathspec: pathspec}
+		res, committed, err := t.replay(src, s, m, firstSync && !opts.AllowDelete)
 		if err != nil {
 			return out, err
 		}
-		changed, err := dst.HasChanges(pathspec)
-		if err != nil {
-			return out, i18n.Errorf("err.target", err)
-		}
-		if changed {
-			date, err := src.AuthorDate(s.rev)
-			if err != nil {
-				return out, i18n.Errorf("err.source", err)
-			}
-			if err := dst.CommitAll(pathspec, git.WithTrailer(s.message, s.rev), date); err != nil {
-				return out, i18n.Errorf("err.target", err)
-			}
+		out.Copy.Copied = append(out.Copy.Copied, res.Copied...)
+		out.Copy.Deleted = append(out.Copy.Deleted, res.Deleted...)
+		out.Copy.Unchanged = res.Unchanged
+		if committed {
 			out.Commits++
+			m.PendingPush = m.PendingPush || opts.Push
 		}
 		m.LastSynced = s.rev
 	}
 	// Anything skipped as a GitReflekt commit is also synced now.
 	m.LastSynced = out.SourceHead
 
-	if push && (out.Commits > 0 || firstSync) {
-		if err := dst.Push("origin", MirrorBranch); err != nil {
-			return out, i18n.Errorf("err.target", err)
-		}
-		out.Pushed = true
+	if opts.Push && (out.Commits > 0 || firstSync || m.PendingPush) {
+		m.PendingPush = true
+		err = pushTarget(dst, m, &out)
 	}
-	return out, nil
+	return out, err
+}
+
+// pushTarget pushes the mirror branch. On failure m stays marked, so the
+// next sync tries again even without new commits.
+// Si falla, la siguiente sincronizacion lo reintenta.
+func pushTarget(dst git.Repo, m *config.Mirror, out *Outcome) error {
+	if err := dst.Push("origin", MirrorBranch); err != nil {
+		return i18n.Errorf("err.target", err)
+	}
+	m.PendingPush, out.Pushed = false, true
+	return nil
 }
 
 // plan lists the target commits to create, skipping commits GitReflekt
@@ -170,18 +209,114 @@ func plan(src git.Repo, m *config.Mirror, head string) ([]step, error) {
 	return []step{{rev: head, message: strings.Join(msgs, "\n\n")}}, nil
 }
 
-// replay exports rev to a temp folder and copies it into targetDir.
-func replay(src git.Repo, rev, targetDir string, exclude []string) (Result, error) {
+// target is the folder of the target repo that receives the mirror.
+type target struct {
+	repo     git.Repo
+	dir      string
+	pathspec string
+}
+
+// replay copies the tree of s into the target and commits it. Any failure
+// after the copy starts puts the target back as it was.
+func (t target) replay(src git.Repo, s step, m *config.Mirror, checkDeletes bool) (res Result, committed bool, err error) {
 	tmp, err := os.MkdirTemp("", "gitreflekt-export-*")
 	if err != nil {
-		return Result{}, err
+		return res, false, err
 	}
 	defer os.RemoveAll(tmp)
-	files, err := src.Export(rev, tmp)
+	files, err := src.Export(s.rev, tmp)
 	if err != nil {
-		return Result{}, i18n.Errorf("err.source", err)
+		return res, false, i18n.Errorf("err.source", err)
 	}
-	return Copy(tmp, targetDir, files, exclude)
+	date, err := src.AuthorDate(s.rev)
+	if err != nil {
+		return res, false, i18n.Errorf("err.source", err)
+	}
+	tracked, err := t.tracked()
+	if err != nil {
+		return res, false, i18n.Errorf("err.target", err)
+	}
+	if checkDeletes {
+		if gone := obsolete(files, tracked, m.Exclude); len(gone) > 0 {
+			return res, false, &DeletionError{ID: m.ID, Files: gone}
+		}
+	}
+
+	res, err = Copy(tmp, t.dir, files, tracked, m.Exclude)
+	if err == nil {
+		committed, err = t.commit(s, res, date)
+	}
+	if err != nil {
+		if undoErr := t.undo(res, tracked); undoErr != nil {
+			err = errors.Join(err, i18n.Errorf("err.undo", undoErr))
+		}
+		return res, false, err
+	}
+	return res, committed, nil
+}
+
+func (t target) commit(s step, res Result, date string) (bool, error) {
+	changed, err := t.repo.HasChanges(t.pathspec)
+	if err != nil {
+		return false, i18n.Errorf("err.target", err)
+	}
+	if !changed {
+		return false, nil
+	}
+	// A new .gitignore may expose files that were ignored, such as a .env.
+	// Un .gitignore nuevo puede dejar a la vista archivos antes ignorados.
+	untracked, err := t.repo.Untracked(t.pathspec)
+	if err != nil {
+		return false, i18n.Errorf("err.target", err)
+	}
+	ours := newFileSet(res.Copied)
+	for _, f := range t.relative(untracked) {
+		if !ours.has(f) {
+			return false, i18n.Errorf("err.exposed", f)
+		}
+	}
+	if err := t.repo.CommitAll(t.pathspec, git.WithTrailer(s.message, s.rev), date); err != nil {
+		return false, i18n.Errorf("err.target", err)
+	}
+	return true, nil
+}
+
+// undo reverts an uncommitted copy: committed files come back from HEAD and
+// the new ones are removed.
+func (t target) undo(res Result, tracked []string) error {
+	err := t.repo.Restore(t.pathspec)
+	known := newFileSet(tracked)
+	for _, rel := range res.Copied {
+		if known.has(rel) {
+			continue
+		}
+		p := filepath.Join(t.dir, filepath.FromSlash(rel))
+		if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			err = errors.Join(err, rmErr)
+			continue
+		}
+		removeEmptyParents(t.repo.Dir, p)
+	}
+	return err
+}
+
+// tracked returns the committed files, relative to the target folder.
+func (t target) tracked() ([]string, error) {
+	files, err := t.repo.Tracked(t.pathspec)
+	return t.relative(files), err
+}
+
+func (t target) relative(files []string) []string {
+	if t.pathspec == "." {
+		return files
+	}
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if rel, ok := strings.CutPrefix(f, t.pathspec+"/"); ok {
+			out = append(out, rel)
+		}
+	}
+	return out
 }
 
 // subdir joins repo and sub, refusing paths that escape the repo.

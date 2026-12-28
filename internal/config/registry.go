@@ -64,7 +64,9 @@ type Mirror struct {
 	Exclude    []string   `json:"exclude,omitempty"`
 	Push       bool       `json:"push"`
 	LastSynced string     `json:"last_synced,omitempty"`
-	Deleted    bool       `json:"deleted,omitempty"`
+	// PendingPush is set while target commits still have to be pushed.
+	PendingPush bool `json:"pending_push,omitempty"`
+	Deleted     bool `json:"deleted,omitempty"`
 }
 
 // Registry is the content of mirrors.json.

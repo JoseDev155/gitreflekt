@@ -15,6 +15,7 @@
 package sync
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,7 +64,7 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 	gitT(t, dst, "commit", "-q", "-m", "init")
 
 	m := &config.Mirror{ID: "app", Source: config.Endpoint{Repo: src}, Target: config.Endpoint{Repo: dst, Subdir: "apps/app"}, CommitMode: config.CommitPerCommit}
-	out, err := Run(m, false)
+	out, err := Run(m, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 		t.Error("files outside the subdir must be kept")
 	}
 
-	out, err = Run(m, false)
+	out, err = Run(m, Options{})
 	if err != nil || out.Skipped == "" {
 		t.Fatalf("second run should skip: %+v %v", out, err)
 	}
@@ -99,7 +100,7 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 	gitT(t, src, "commit", "-q", "-m", "feat: add b")
 	write(t, filepath.Join(src, "b.txt"), "dirty\n")
 
-	out, err = Run(m, false)
+	out, err = Run(m, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 		write(t, filepath.Join(src, "main.go"), "package main // "+s+"\n")
 		gitT(t, src, "commit", "-q", "-am", s)
 	}
-	if _, err := Run(m, false); err != nil {
+	if _, err := Run(m, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	msg = gitT(t, dst, "log", "-1", "--format=%B")
@@ -153,11 +154,163 @@ func TestRunIntoEmptyTarget(t *testing.T) {
 	gitT(t, src, "commit", "-q", "-m", "feat: first")
 
 	m := &config.Mirror{ID: "app", Source: config.Endpoint{Repo: src}, Target: config.Endpoint{Repo: dst}, CommitMode: config.CommitPerCommit}
-	out, err := Run(m, false)
+	out, err := Run(m, Options{})
 	if err != nil || out.Commits != 1 {
 		t.Fatalf("out=%+v err=%v", out, err)
 	}
 	if msg := gitT(t, dst, "log", "-1", "--format=%s"); msg != "feat: first" {
 		t.Errorf("target message %q", msg)
+	}
+}
+
+// setup returns a source with main.go and a target with the given files.
+func setup(t *testing.T, targetFiles map[string]string) (m *config.Mirror, src, dst string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("HOME", t.TempDir())
+	src, dst = t.TempDir(), t.TempDir()
+	initRepo(t, src)
+	initRepo(t, dst)
+	write(t, filepath.Join(src, "main.go"), "package main\n")
+	commit(t, src, "first")
+	for name, content := range targetFiles {
+		write(t, filepath.Join(dst, name), content)
+	}
+	commit(t, dst, "init")
+	return &config.Mirror{ID: "app", Source: config.Endpoint{Repo: src}, Target: config.Endpoint{Repo: dst}}, src, dst
+}
+
+func commit(t *testing.T, dir, msg string) {
+	t.Helper()
+	gitT(t, dir, "add", ".")
+	gitT(t, dir, "commit", "-q", "--allow-empty", "-m", msg)
+}
+
+func content(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func TestFirstSyncAsksBeforeDeleting(t *testing.T) {
+	m, _, dst := setup(t, map[string]string{"other/app.go": "x\n", ".gitignore": ".env\n"})
+	write(t, filepath.Join(dst, ".env"), "TOKEN=1\n")
+	head := gitT(t, dst, "rev-parse", "HEAD")
+
+	var del *DeletionError
+	if _, err := Run(m, Options{}); !errors.As(err, &del) || len(del.Files) != 2 {
+		t.Fatalf("err = %v", err)
+	}
+	if gitT(t, dst, "rev-parse", "HEAD") != head || gitT(t, dst, "status", "--porcelain") != "" || m.LastSynced != "" {
+		t.Error("a refused sync must not change anything")
+	}
+
+	// Dropping the .gitignore would expose .env: stop and undo.
+	if _, err := Run(m, Options{AllowDelete: true}); err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("err = %v, want a warning about .env", err)
+	}
+	if gitT(t, dst, "rev-parse", "HEAD") != head || gitT(t, dst, "status", "--porcelain") != "" {
+		t.Errorf("target not restored: %s", gitT(t, dst, "status", "--porcelain"))
+	}
+	if _, err := os.Stat(filepath.Join(dst, "main.go")); !os.IsNotExist(err) {
+		t.Error("copied file left behind")
+	}
+
+	write(t, filepath.Join(dst, ".git", "info", "exclude"), ".env\n")
+	if _, err := Run(m, Options{AllowDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if content(t, filepath.Join(dst, ".env")) != "TOKEN=1" {
+		t.Error("ignored file was changed")
+	}
+	if files := gitT(t, dst, "ls-files"); files != "main.go" {
+		t.Errorf("target files: %s", files)
+	}
+}
+
+func TestDirtyTargetIsRefused(t *testing.T) {
+	for name, dirty := range map[string]func(dst string){
+		"modified":  func(dst string) { write(t, filepath.Join(dst, "main.go"), "mine\n") },
+		"untracked": func(dst string) { write(t, filepath.Join(dst, "notes.txt"), "mine\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, dst := setup(t, map[string]string{"main.go": "old\n"})
+			dirty(dst)
+			before := gitT(t, dst, "status", "--porcelain")
+			if _, err := Run(m, Options{AllowDelete: true}); err == nil {
+				t.Fatal("a dirty target must be refused")
+			}
+			if gitT(t, dst, "status", "--porcelain") != before {
+				t.Error("target was changed")
+			}
+		})
+	}
+}
+
+func TestIgnoredTargetFileIsNotOverwritten(t *testing.T) {
+	m, src, dst := setup(t, map[string]string{"README.md": "big\n", ".gitignore": "local.json\n"})
+	m.Target.Subdir = "app"
+	write(t, filepath.Join(dst, "app", "local.json"), "mine\n")
+	write(t, filepath.Join(src, "local.json"), "theirs\n")
+	commit(t, src, "add local.json")
+	if _, err := Run(m, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, filepath.Join(dst, "app", "local.json")); got != "mine" {
+		t.Errorf("local.json = %q", got)
+	}
+}
+
+// A failed commit (for example a cancelled GPG prompt) must leave the target
+// clean, or every later sync would be refused.
+func TestFailedCommitIsUndone(t *testing.T) {
+	m, src, dst := setup(t, map[string]string{"main.go": "old\n"})
+	hook := filepath.Join(dst, ".git", "hooks", "pre-commit")
+	write(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(src, "new", "a.txt"), "a\n")
+	commit(t, src, "add a")
+	if _, err := Run(m, Options{}); err == nil {
+		t.Fatal("expected the commit to fail")
+	}
+	if s := gitT(t, dst, "status", "--porcelain"); s != "" {
+		t.Errorf("target left dirty: %s", s)
+	}
+	if content(t, filepath.Join(dst, "main.go")) != "old" {
+		t.Error("main.go not restored")
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Run(m, Options{}); err != nil || out.Commits != 1 {
+		t.Errorf("retry: %+v %v", out, err)
+	}
+}
+
+func TestFailedPushIsRetried(t *testing.T) {
+	m, _, dst := setup(t, map[string]string{"main.go": "old\n"})
+	if _, err := Run(m, Options{Push: true}); err == nil || !m.PendingPush {
+		t.Fatalf("push without a remote should fail and stay pending: %v", err)
+	}
+	remote := t.TempDir()
+	gitT(t, remote, "init", "-q", "--bare", "-b", "main")
+	gitT(t, dst, "remote", "add", "origin", remote)
+
+	out, err := Run(m, Options{Push: true})
+	if err != nil || !out.Pushed || m.PendingPush {
+		t.Fatalf("retry: %+v %v", out, err)
+	}
+	if gitT(t, remote, "rev-parse", "main") != gitT(t, dst, "rev-parse", "main") {
+		t.Error("remote was not updated")
+	}
+	if out, err = Run(m, Options{Push: true}); err != nil || out.Skipped == "" {
+		t.Errorf("nothing left to push: %+v %v", out, err)
 	}
 }

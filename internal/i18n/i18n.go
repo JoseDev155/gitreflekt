@@ -168,7 +168,17 @@ var messages = map[string]map[Lang]string{
 	"sync.upToDate":          {EN: "already up to date", ES: "ya está al día"},
 	"sync.onlyOwn":           {EN: "only GitReflekt commits are pending", ES: "solo hay commits de GitReflekt pendientes"},
 	"sync.otherBranch":       {EN: "source is on %q, only %q is mirrored", ES: "el origen está en %q y solo se replica %q"},
-	"build.building":         {EN: "building %s", ES: "compilando %s"},
+	"sync.askDelete": {
+		EN: "The first sync of %q deletes %d file(s) from the target that are not in the source:\n%s\nThey stay in the Git history of the target.",
+		ES: "La primera sincronización de %q borra %d archivo(s) del destino que no están en el origen:\n%s\nSeguirán en el historial de Git del destino.",
+	},
+	"sync.more":        {EN: "... and %d more", ES: "... y %d más"},
+	"flag.allowDelete": {EN: "let the first sync delete target files without asking", ES: "permitir que la primera sincronización borre archivos del destino sin preguntar"},
+	"err.deletion":     {EN: "the first sync would delete %d file(s) from the target; run `gitreflekt sync --repo %s` to review them", ES: "la primera sincronización borraría %d archivo(s) del destino; ejecuta `gitreflekt sync --repo %s` para revisarlos"},
+	"err.targetDirty":  {EN: "the target has uncommitted changes, commit or stash them first: %s", ES: "el destino tiene cambios sin commit; haz commit o stash antes: %s"},
+	"err.exposed":      {EN: "target: %q was ignored by Git and would now be committed; move it away or ignore it in the target's root .gitignore", ES: "destino: Git ignoraba %q y ahora se incluiría en el commit; muévelo o ignóralo en el .gitignore raíz del destino"},
+	"err.undo":         {EN: "the target could not be put back as it was: %w", ES: "no se pudo dejar el destino como estaba: %w"},
+	"build.building":   {EN: "building %s", ES: "compilando %s"},
 
 	"err.source":             {EN: "source: %w", ES: "origen: %w"},
 	"err.target":             {EN: "target: %w", ES: "destino: %w"},

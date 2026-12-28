@@ -27,6 +27,7 @@ import (
 	"github.com/JoseDev155/gitreflekt/internal/config"
 	"github.com/JoseDev155/gitreflekt/internal/git"
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
+	"github.com/JoseDev155/gitreflekt/internal/sync"
 )
 
 func press(m *model, keys ...string) {
@@ -274,5 +275,29 @@ func TestMirrorMaintenanceAndRestore(t *testing.T) {
 	hook, _ := (git.Repo{Dir: filepath.Join(home, "a", "two")}).HookPath("post-commit")
 	if _, err := os.Stat(hook); !os.IsNotExist(err) {
 		t.Error("prune should remove the hook of the dropped mirror")
+	}
+}
+
+func TestFirstSyncDeletionPrompt(t *testing.T) {
+	i18n.Set("en")
+	reg := &config.Registry{Mirrors: []config.Mirror{{ID: "one"}, {ID: "two"}}}
+	m := &model{paths: config.PathsAt(t.TempDir()), registry: reg, screen: screenMirrors}
+	ask := func() {
+		m.Update(syncDoneMsg{summaries: []string{"other done"}, pending: []*sync.DeletionError{{ID: "one", Files: []string{"a"}}, {ID: "two", Files: []string{"b"}}}})
+	}
+
+	ask()
+	if !strings.Contains(m.View(), "deletes 1 file(s)") {
+		t.Fatalf("no prompt:\n%s", m.View())
+	}
+	press(m, "n", "n")
+	if m.busy || m.confirm != nil || m.notice != "other done" {
+		t.Errorf("declined: busy=%v notice=%q", m.busy, m.notice)
+	}
+
+	ask()
+	press(m, "n")
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}); cmd == nil || !m.busy {
+		t.Error("an approved sync should start")
 	}
 }

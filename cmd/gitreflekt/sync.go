@@ -17,6 +17,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -27,7 +28,7 @@ import (
 
 func newSyncCmd(a *app) *cobra.Command {
 	var id string
-	var all, fromHook, noPush bool
+	var all, fromHook, noPush, allowDelete bool
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: i18n.T("cli.sync"),
@@ -60,7 +61,17 @@ func newSyncCmd(a *app) *cobra.Command {
 				if fromHook && !a.hookAllows(m) {
 					continue
 				}
-				out, err := sync.Run(m, m.Push && !noPush)
+				opts := sync.Options{Push: m.Push && !noPush, AllowDelete: allowDelete}
+				out, err := sync.Run(m, opts)
+				// Hooks never ask: they only report what to run.
+				var del *sync.DeletionError
+				if errors.As(err, &del) && !fromHook {
+					fmt.Println(i18n.T("sync.askDelete", m.ID, len(del.Files), del.Preview()))
+					if confirm(os.Stdin, os.Stdout, i18n.T("confirm")) {
+						opts.AllowDelete = true
+						out, err = sync.Run(m, opts)
+					}
+				}
 				if err != nil {
 					errs = append(errs, fmt.Errorf("%s: %w", m.ID, err))
 					continue
@@ -76,6 +87,7 @@ func newSyncCmd(a *app) *cobra.Command {
 	cmd.Flags().StringVar(&id, "repo", "", i18n.T("flag.repo"))
 	cmd.Flags().BoolVar(&all, "all", false, i18n.T("flag.all"))
 	cmd.Flags().BoolVar(&fromHook, "hook", false, i18n.T("flag.hook"))
+	cmd.Flags().BoolVar(&allowDelete, "allow-delete", false, i18n.T("flag.allowDelete"))
 	cmd.Flags().BoolVar(&noPush, "no-push", false, i18n.T("flag.noPush"))
 	return cmd
 }
