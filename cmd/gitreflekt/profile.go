@@ -30,9 +30,9 @@ func newProfileCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "profile",
 		Aliases: []string{"profiles"},
-		Short:   "Add, list or delete Git profiles",
+		Short:   i18n.T("cli.profile"),
 	}
-	cmd.AddCommand(newProfileAddCmd(a), newProfileListCmd(a), newProfileDeleteCmd(a))
+	cmd.AddCommand(newProfileAddCmd(a), newProfileListCmd(a), newProfileDeleteCmd(a), newProfileRestoreCmd(a))
 	return cmd
 }
 
@@ -40,8 +40,8 @@ func newProfileAddCmd(a *app) *cobra.Command {
 	var in config.Profile
 	cmd := &cobra.Command{
 		Use:   "add <label>",
-		Short: "Create a profile: projects folder, profile gitconfig and includeIf",
-		Args:  cobra.ExactArgs(1),
+		Short: i18n.T("cli.profile.add"),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in.Label = args[0]
 			if err := a.paths.Ensure(); err != nil {
@@ -63,29 +63,33 @@ func newProfileAddCmd(a *app) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&in.Name, "name", "", "user.name (required)")
-	f.StringVar(&in.Email, "email", "", "user.email (required)")
-	f.StringVar(&in.Provider, "provider", "", "GitHub, GitLab, Bitbucket, ...")
-	f.StringVar(&in.SigningKey, "signing-key", "", "GPG key ID (only the ID)")
-	f.StringVar(&in.ProjectsDir, "dir", "", "projects folder (default <projects_root>/<label>)")
-	f.StringVar(&in.GitConfig, "gitconfig", "", "profile gitconfig; an existing file is adopted as is")
-	f.BoolVar(&in.Default, "default", false, "register the identity of the global ~/.gitconfig")
+	f.StringVar(&in.Name, "name", "", i18n.T("flag.name"))
+	f.StringVar(&in.Email, "email", "", i18n.T("flag.email"))
+	f.StringVar(&in.Provider, "provider", "", i18n.T("flag.provider"))
+	f.StringVar(&in.SigningKey, "signing-key", "", i18n.T("flag.signingKey"))
+	f.StringVar(&in.ProjectsDir, "dir", "", i18n.T("flag.dir"))
+	f.StringVar(&in.GitConfig, "gitconfig", "", i18n.T("flag.gitconfig"))
+	f.BoolVar(&in.Default, "default", false, i18n.T("flag.default"))
 	return cmd
 }
 
 func newProfileListCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var deleted bool
+	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List profiles",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.profile.list"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
 				return err
 			}
-			profiles := r.ActiveProfiles()
+			profiles, empty := r.ActiveProfiles(), "profiles.empty"
+			if deleted {
+				profiles, empty = r.DeletedProfiles(), "trash.empty"
+			}
 			if len(profiles) == 0 {
-				fmt.Println(i18n.T("profiles.empty"))
+				fmt.Println(i18n.T(empty))
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
@@ -95,14 +99,42 @@ func newProfileListCmd(a *app) *cobra.Command {
 			return w.Flush()
 		},
 	}
+	cmd.Flags().BoolVar(&deleted, "deleted", false, i18n.T("flag.deleted"))
+	return cmd
+}
+
+func newProfileRestoreCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "restore <label>",
+		Short: i18n.T("cli.profile.restore"),
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, err := a.registry()
+			if err != nil {
+				return err
+			}
+			prof, err := config.RestoreProfile(r, args[0])
+			if err != nil {
+				return err
+			}
+			if err := a.save(r); err != nil {
+				return err
+			}
+			fmt.Println(i18n.T("profile.restored", prof.Label, prof.ProjectsDir))
+			if ids := r.DeletedMirrorsOf(prof.Label); len(ids) > 0 {
+				fmt.Println(i18n.T("profile.restoreMirrors", strings.Join(ids, ", ")))
+			}
+			return nil
+		},
+	}
 }
 
 func newProfileDeleteCmd(a *app) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "delete <label>",
-		Short: "Delete a profile (its files are renamed with -deleted, never removed)",
-		Args:  cobra.ExactArgs(1),
+		Short: i18n.T("cli.profile.delete"),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
@@ -130,7 +162,7 @@ func newProfileDeleteCmd(a *app) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip the mirror warning")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, i18n.T("flag.yes"))
 	return cmd
 }
 

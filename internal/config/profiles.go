@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/JoseDev155/gitreflekt/internal/git"
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 // CreateProfile sets up a Single Mode profile: projects folder, profile
@@ -30,13 +31,13 @@ import (
 // Un gitconfig existente se reutiliza, nunca se sobrescribe.
 func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, error) {
 	if !validID(in.Label) {
-		return nil, fmt.Errorf("invalid label %q: use letters, digits, '.', '_' or '-'", in.Label)
+		return nil, i18n.Errorf("err.invalidLabel", in.Label)
 	}
 	if _, ok := r.Profile(in.Label); ok {
-		return nil, fmt.Errorf("profile %q already exists", in.Label)
+		return nil, i18n.Errorf("err.profileExists", in.Label)
 	}
 	if in.Name == "" || in.Email == "" {
-		return nil, errors.New("name and email are required")
+		return nil, i18n.Errorf("err.identityRequired")
 	}
 	if err := validateEmail(in.Email); err != nil {
 		return nil, err
@@ -44,7 +45,7 @@ func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, erro
 	if in.Default {
 		for _, prof := range r.ActiveProfiles() {
 			if prof.Default {
-				return nil, fmt.Errorf("profile %q is already the default", prof.Label)
+				return nil, i18n.Errorf("err.defaultExists", prof.Label)
 			}
 		}
 		return createDefault(r, in)
@@ -52,7 +53,7 @@ func CreateProfile(p Paths, s Settings, r *Registry, in Profile) (*Profile, erro
 
 	if in.ProjectsDir == "" {
 		if s.ProjectsRoot == "" {
-			return nil, errors.New("projects folder is required")
+			return nil, i18n.Errorf("err.dirRequired")
 		}
 		in.ProjectsDir = filepath.Join(s.ProjectsRoot, in.Label)
 	}
@@ -128,7 +129,7 @@ func createDefault(r *Registry, in Profile) (*Profile, error) {
 func validateEmail(email string) error {
 	local, domain, ok := strings.Cut(email, "@")
 	if !ok || local == "" || !strings.Contains(domain, ".") || strings.ContainsAny(email, " \t<>") {
-		return fmt.Errorf("invalid email %q", email)
+		return i18n.Errorf("err.invalidEmail", email)
 	}
 	return nil
 }
@@ -139,10 +140,10 @@ func validateEmail(email string) error {
 func UpdateProfile(r *Registry, label string, changes Profile) error {
 	prof, ok := r.Profile(label)
 	if !ok {
-		return fmt.Errorf("profile %q not found", label)
+		return i18n.Errorf("err.profileNotFound", label)
 	}
 	if changes.Name == "" || changes.Email == "" {
-		return errors.New("name and email are required")
+		return i18n.Errorf("err.identityRequired")
 	}
 	if err := validateEmail(changes.Email); err != nil {
 		return err
@@ -197,7 +198,7 @@ func UpdateProfile(r *Registry, label string, changes Profile) error {
 func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
 	prof, ok := r.Profile(label)
 	if !ok {
-		return nil, fmt.Errorf("profile %q not found", label)
+		return nil, i18n.Errorf("err.profileNotFound", label)
 	}
 	for i := range r.Mirrors {
 		m := &r.Mirrors[i]
@@ -205,7 +206,7 @@ func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
 			continue
 		}
 		if err := (git.Repo{Dir: m.Source.Repo}).RemoveHook(m.ID); err != nil && exists(m.Source.Repo) {
-			return renamed, fmt.Errorf("mirror %s: %w", m.ID, err)
+			return renamed, i18n.Errorf("err.mirror", m.ID, err)
 		}
 		m.Deleted = true
 	}
@@ -219,6 +220,7 @@ func DeleteProfile(r *Registry, label string) (renamed []string, err error) {
 			return renamed, err
 		}
 		renamed = append(renamed, to)
+		prof.DeletedConfig = to
 	}
 	if err := RemoveInclude(prof.ProjectsDir); err != nil {
 		return renamed, err

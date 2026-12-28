@@ -23,7 +23,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JoseDev155/gitreflekt/internal/config"
-	"github.com/JoseDev155/gitreflekt/internal/git"
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
@@ -31,9 +30,9 @@ func newMirrorsCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "mirrors",
 		Aliases: []string{"mirror"},
-		Short:   "Add, list, remove or prune mirrors",
+		Short:   i18n.T("cli.mirrors"),
 	}
-	cmd.AddCommand(newMirrorAddCmd(a), newMirrorListCmd(a), newMirrorRemoveCmd(a), newMirrorPruneCmd(a), newMirrorRepairCmd(a))
+	cmd.AddCommand(newMirrorAddCmd(a), newMirrorListCmd(a), newMirrorRemoveCmd(a), newMirrorPruneCmd(a), newMirrorRepairCmd(a), newMirrorRestoreCmd(a))
 	return cmd
 }
 
@@ -42,9 +41,12 @@ func newMirrorAddCmd(a *app) *cobra.Command {
 	var commitMode, syncMode string
 	cmd := &cobra.Command{
 		Use:   "add <id>",
-		Short: "Link a source repo to a target repo and install the post-commit hook",
-		Args:  cobra.ExactArgs(1),
+		Short: i18n.T("cli.mirrors.add"),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := requireFlags(cmd, "source-profile", "source", "target-profile", "target"); err != nil {
+				return err
+			}
 			m.ID = args[0]
 			m.CommitMode = config.CommitMode(commitMode)
 			m.SyncMode = config.SyncMode(syncMode)
@@ -67,45 +69,49 @@ func newMirrorAddCmd(a *app) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&m.Source.Profile, "source-profile", "", "source profile label (required)")
-	f.StringVar(&m.Source.Repo, "source", "", "source repo folder (required)")
-	f.StringVar(&m.Target.Profile, "target-profile", "", "target profile label (required)")
-	f.StringVar(&m.Target.Repo, "target", "", "target repo folder (required)")
-	f.StringVar(&m.Target.Subdir, "subdir", "", "folder inside the target repo")
-	f.StringVar(&commitMode, "commit-mode", string(config.CommitPerCommit), "per-commit or grouped")
-	f.StringVar(&syncMode, "sync-mode", "", "auto, ask or manual (default: global preference)")
-	f.StringSliceVar(&m.Exclude, "exclude", nil, "extra exclusion patterns")
-	f.BoolVar(&m.Push, "push", true, "push the target after each sync")
-	for _, name := range []string{"source-profile", "source", "target-profile", "target"} {
-		_ = cmd.MarkFlagRequired(name)
-	}
+	f.StringVar(&m.Source.Profile, "source-profile", "", i18n.T("flag.sourceProfile"))
+	f.StringVar(&m.Source.Repo, "source", "", i18n.T("flag.source"))
+	f.StringVar(&m.Target.Profile, "target-profile", "", i18n.T("flag.targetProfile"))
+	f.StringVar(&m.Target.Repo, "target", "", i18n.T("flag.target"))
+	f.StringVar(&m.Target.Subdir, "subdir", "", i18n.T("flag.subdir"))
+	f.StringVar(&commitMode, "commit-mode", string(config.CommitPerCommit), i18n.T("flag.commitMode"))
+	f.StringVar(&syncMode, "sync-mode", "", i18n.T("flag.syncMode"))
+	f.StringSliceVar(&m.Exclude, "exclude", nil, i18n.T("flag.exclude"))
+	f.BoolVar(&m.Push, "push", true, i18n.T("flag.push"))
 	return cmd
 }
 
 func newMirrorListCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var deleted bool
+	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List mirrors",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.mirrors.list"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
 				return err
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			for _, m := range r.ActiveMirrors() {
+			mirrors := r.ActiveMirrors()
+			if deleted {
+				mirrors = r.DeletedMirrors()
+			}
+			for _, m := range mirrors {
 				fmt.Fprintf(w, "%s\t%s:%s\t->\t%s:%s/%s\t%s\n", m.ID, m.Source.Profile, m.Source.Repo, m.Target.Profile, m.Target.Repo, m.Target.Subdir, m.CommitMode)
 			}
 			return w.Flush()
 		},
 	}
+	cmd.Flags().BoolVar(&deleted, "deleted", false, i18n.T("flag.deleted"))
+	return cmd
 }
 
 func newMirrorRemoveCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove <id>",
-		Short: "Stop mirroring: disable the hook line and mark the entry deleted",
-		Args:  cobra.ExactArgs(1),
+		Short: i18n.T("cli.mirrors.remove"),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
@@ -126,8 +132,8 @@ func newMirrorRemoveCmd(a *app) *cobra.Command {
 func newMirrorPruneCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "prune",
-		Short: "Find mirrors pointing to missing folders and ask before removing them",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.mirrors.prune"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
@@ -138,13 +144,16 @@ func newMirrorPruneCmd(a *app) *cobra.Command {
 				fmt.Println(i18n.T("prune.none"))
 				return nil
 			}
+			var errs []error
 			for _, m := range stale {
 				fmt.Println(i18n.T("prune.stale", m.ID, m.Source.Repo, m.Target.Repo))
 				if confirm(os.Stdin, os.Stdout, i18n.T("prune.remove")) {
-					r.RemoveMirror(m.ID)
+					if err := config.PruneMirror(r, m.ID); err != nil {
+						errs = append(errs, fmt.Errorf("%s: %w", m.ID, err))
+					}
 				}
 			}
-			return a.save(r)
+			return errors.Join(append(errs, a.save(r))...)
 		},
 	}
 }
@@ -152,22 +161,41 @@ func newMirrorPruneCmd(a *app) *cobra.Command {
 func newMirrorRepairCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "repair",
-		Short: "Reinstall the post-commit and pre-push hooks of every mirror",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.mirrors.repair"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
 				return err
 			}
-			var errs []error
-			for _, m := range r.ActiveMirrors() {
-				if err := (git.Repo{Dir: m.Source.Repo}).InstallHook(m.ID); err != nil {
-					errs = append(errs, fmt.Errorf("%s: %w", m.ID, err))
-					continue
-				}
-				fmt.Println(i18n.T("mirror.repaired", m.ID))
+			repaired, err := config.RepairMirrors(r)
+			for _, id := range repaired {
+				fmt.Println(i18n.T("mirror.repaired", id))
 			}
-			return errors.Join(errs...)
+			return err
+		},
+	}
+}
+
+func newMirrorRestoreCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "restore <id>",
+		Short: i18n.T("cli.mirrors.restore"),
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			r, err := a.registry()
+			if err != nil {
+				return err
+			}
+			m, err := config.RestoreMirror(r, args[0])
+			if err != nil {
+				return err
+			}
+			if err := a.save(r); err != nil {
+				return err
+			}
+			fmt.Println(i18n.T("mirror.restored", m.ID))
+			return nil
 		},
 	}
 }

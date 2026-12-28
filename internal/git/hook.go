@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 const (
@@ -62,11 +64,11 @@ func hookLine(name, id string) string {
 // keeping any existing hook content.
 func (r Repo) InstallHook(id string) error {
 	if !validID.MatchString(id) {
-		return fmt.Errorf("invalid mirror id %q", id)
+		return i18n.Errorf("err.invalidMirrorID", id)
 	}
 	for _, name := range hookNames {
 		if err := r.installHook(name, id); err != nil {
-			return fmt.Errorf("%s hook: %w", name, err)
+			return i18n.Errorf("err.hook", name, err)
 		}
 	}
 	return nil
@@ -105,7 +107,7 @@ func (r Repo) installHook(name, id string) error {
 func (r Repo) RemoveHook(id string) error {
 	for _, name := range hookNames {
 		if err := r.removeHook(name, id); err != nil {
-			return fmt.Errorf("%s hook: %w", name, err)
+			return i18n.Errorf("err.hook", name, err)
 		}
 	}
 	return nil
@@ -182,4 +184,17 @@ func RenameDeleted(path string) (string, error) {
 		return "", err
 	}
 	return target, nil
+}
+
+// LatestDeleted returns the last name RenameDeleted gave to path, or "".
+func LatestDeleted(path string) string {
+	last := ""
+	next := path + "-deleted"
+	for i := 2; ; i++ {
+		if _, err := os.Lstat(next); err != nil {
+			return last
+		}
+		last = next
+		next = fmt.Sprintf("%s-deleted-%d", path, i)
+	}
 }

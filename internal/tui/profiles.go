@@ -25,8 +25,16 @@ import (
 	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
+// listedProfiles returns the profiles on screen: active or deleted ones.
+func (m *model) listedProfiles() []config.Profile {
+	if m.trash {
+		return m.registry.DeletedProfiles()
+	}
+	return m.registry.ActiveProfiles()
+}
+
 func (m *model) selectedProfile() (config.Profile, bool) {
-	profiles := m.registry.ActiveProfiles()
+	profiles := m.listedProfiles()
 	if m.cursor < len(profiles) {
 		return profiles[m.cursor], true
 	}
@@ -35,7 +43,15 @@ func (m *model) selectedProfile() (config.Profile, bool) {
 
 func (m *model) profilesKey(key string) {
 	prof, ok := m.selectedProfile()
+	if m.trash {
+		if ok && key == "enter" {
+			m.restoreProfile(prof.Label)
+		}
+		return
+	}
 	switch key {
+	case "u":
+		m.trash, m.cursor = true, 0
 	case "a":
 		m.openProfileForm()
 	case "v":
@@ -140,12 +156,32 @@ func (m *model) askDeleteProfile(p config.Profile) {
 	}}
 }
 
+func (m *model) restoreProfile(label string) {
+	prof, err := config.RestoreProfile(m.registry, label)
+	if err == nil {
+		err = m.save()
+	}
+	if err != nil {
+		m.err = err
+		return
+	}
+	m.goTo(screenProfiles)
+	m.notice = i18n.T("profile.restored", prof.Label, prof.ProjectsDir)
+	if ids := m.registry.DeletedMirrorsOf(label); len(ids) > 0 {
+		m.notice += "\n" + i18n.T("profile.restoreMirrors", strings.Join(ids, ", "))
+	}
+}
+
 func (m *model) profilesView() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(i18n.T("profiles.title")) + "\n")
-	profiles := m.registry.ActiveProfiles()
+	title, empty := "profiles.title", "profiles.emptyTUI"
+	if m.trash {
+		title, empty = "profiles.trashTitle", "trash.empty"
+	}
+	b.WriteString(titleStyle.Render(i18n.T(title)) + "\n")
+	profiles := m.listedProfiles()
 	if len(profiles) == 0 {
-		return b.String() + dimStyle.Render(i18n.T("profiles.emptyTUI")) + "\n"
+		return b.String() + dimStyle.Render(i18n.T(empty)) + "\n"
 	}
 	var rows strings.Builder
 	w := tabwriter.NewWriter(&rows, 0, 4, 2, ' ', 0)

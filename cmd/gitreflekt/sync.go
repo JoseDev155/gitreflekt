@@ -30,8 +30,8 @@ func newSyncCmd(a *app) *cobra.Command {
 	var all, fromHook, noPush bool
 	cmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Sync a mirror (called by the post-commit hook)",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.sync"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r, err := a.registry()
 			if err != nil {
@@ -48,11 +48,11 @@ func newSyncCmd(a *app) *cobra.Command {
 			case id != "":
 				m, ok := r.Mirror(id)
 				if !ok {
-					return fmt.Errorf("mirror %q not found", id)
+					return i18n.Errorf("err.mirrorNotFound", id)
 				}
 				targets = append(targets, m)
 			default:
-				return errors.New("use --repo <id> or --all")
+				return i18n.Errorf("err.syncTarget")
 			}
 
 			var errs []error
@@ -73,10 +73,10 @@ func newSyncCmd(a *app) *cobra.Command {
 			return errors.Join(errs...)
 		},
 	}
-	cmd.Flags().StringVar(&id, "repo", "", "mirror id from mirrors.json")
-	cmd.Flags().BoolVar(&all, "all", false, "sync every mirror")
-	cmd.Flags().BoolVar(&fromHook, "hook", false, "invoked from the post-commit hook (honors the sync mode)")
-	cmd.Flags().BoolVar(&noPush, "no-push", false, "commit in the target but do not push")
+	cmd.Flags().StringVar(&id, "repo", "", i18n.T("flag.repo"))
+	cmd.Flags().BoolVar(&all, "all", false, i18n.T("flag.all"))
+	cmd.Flags().BoolVar(&fromHook, "hook", false, i18n.T("flag.hook"))
+	cmd.Flags().BoolVar(&noPush, "no-push", false, i18n.T("flag.noPush"))
 	return cmd
 }
 

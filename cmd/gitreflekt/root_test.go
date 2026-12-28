@@ -18,6 +18,10 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 func execute(t *testing.T, args ...string) (string, error) {
@@ -44,5 +48,58 @@ func TestRootHelp(t *testing.T) {
 func TestRunCommandRemoved(t *testing.T) {
 	if _, err := execute(t, "run"); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Errorf("err = %v, want unknown command", err)
+	}
+}
+
+func TestSpanishHelp(t *testing.T) {
+	i18n.Set("en")
+	english := map[string]string{}
+	walk(newRootCmd(), func(c *cobra.Command) { english[c.CommandPath()] = c.Short })
+	i18n.Set("es")
+	defer i18n.Set("en")
+	walk(newRootCmd(), func(c *cobra.Command) {
+		if c.Short == "" || c.Short == english[c.CommandPath()] {
+			t.Errorf("%s: help not translated: %q", c.CommandPath(), c.Short)
+		}
+		usage := c.UsageString()
+		for _, text := range []string{"Usage:", "Flags:", "Commands:", "help for", "(default ", "[flags]", "[command]"} {
+			if strings.Contains(usage, text) {
+				t.Errorf("%s: %q left in English", c.CommandPath(), text)
+			}
+		}
+	})
+}
+
+func TestSpanishErrors(t *testing.T) {
+	for want, args := range map[string][]string{
+		"comando desconocido":          {"foo"},
+		"¿Quisiste decir esto?":        {"mirror5"},
+		"opción desconocida: --nope":   {"sync", "--nope"},
+		"opción corta desconocida":     {"-z"},
+		"la opción necesita un valor":  {"sync", "--repo"},
+		`valor no válido "x" para`:     {"sync", "--all=x"},
+		"necesita 1 argumento(s)":      {"profile", "add"},
+		"argumento inesperado":         {"profile", "list", "x"},
+		"faltan opciones obligatorias": {"mirrors", "add", "x"},
+		"usa --repo <id> o --all":      {"sync"},
+		"no se encontró el perfil":     {"profile", "delete", "x"},
+		"ningún perfil eliminado":      {"profile", "restore", "x"},
+		"ningún espejo quitado":        {"mirrors", "restore", "x"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			defer i18n.Set("en")
+			args = append([]string{"--lang", "es"}, args...)
+			initLanguage(args)
+			if _, err := execute(t, args...); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func walk(cmd *cobra.Command, f func(*cobra.Command)) {
+	f(cmd)
+	for _, sub := range cmd.Commands() {
+		walk(sub, f)
 	}
 }

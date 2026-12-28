@@ -56,9 +56,10 @@ const (
 
 // confirmation is a yes/no question; action runs on yes.
 type confirmation struct {
-	text   string
-	warn   bool
-	action func(*model) (string, error)
+	text    string
+	warn    bool
+	action  func(*model) (string, error)
+	decline func(*model) // optional
 }
 
 type model struct {
@@ -68,6 +69,7 @@ type model struct {
 
 	screen  screen
 	cursor  int
+	trash   bool // listing deleted entries / lista de eliminados
 	reveal  bool // show GPG key IDs / mostrar IDs de GPG
 	form    *form
 	kind    formKind
@@ -120,6 +122,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen == screenHome {
 			return m, tea.Quit
 		}
+		if m.trash {
+			m.goTo(m.screen)
+			return m, nil
+		}
 		m.goTo(screenHome)
 		return m, nil
 	case "up", "k":
@@ -149,7 +155,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) goTo(s screen) {
-	m.screen, m.cursor, m.notice, m.err = s, 0, "", nil
+	m.screen, m.cursor, m.trash, m.notice, m.err = s, 0, false, "", nil
 }
 
 // rows is the number of selectable lines on the current screen.
@@ -158,9 +164,9 @@ func (m *model) rows() int {
 	case screenHome:
 		return len(homeItems())
 	case screenProfiles:
-		return len(m.registry.ActiveProfiles())
+		return len(m.listedProfiles())
 	case screenMirrors:
-		return len(m.registry.ActiveMirrors())
+		return len(m.listedMirrors())
 	case screenPrefs:
 		return len(m.prefItems())
 	}
@@ -223,6 +229,9 @@ func (m *model) answer(yes bool) {
 	m.confirm = nil
 	if !yes {
 		m.notice = i18n.T("aborted")
+		if c.decline != nil {
+			c.decline(m)
+		}
 		return
 	}
 	m.notice, m.err = c.action(m)
@@ -279,11 +288,14 @@ func (m *model) View() string {
 	if m.err != nil {
 		b.WriteString("\n" + errorStyle.Render(wrap(m.err.Error())) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render(m.help()))
+	b.WriteString("\n" + dimStyle.Render(wrap(m.help())))
 	return frameStyle.Render(b.String())
 }
 
 func (m *model) help() string {
+	if m.trash {
+		return i18n.T("help.trash")
+	}
 	switch m.screen {
 	case screenProfiles:
 		return i18n.T("help.profiles")

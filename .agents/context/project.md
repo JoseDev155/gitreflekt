@@ -41,7 +41,7 @@ Everything lives under `~/.gitreflekt/`:
 
 Two sections:
 
-- `profiles`: every profile managed by the app (mirror or not): label, provider (GitHub, GitLab, Bitbucket, ...), gitconfig path, projects folder, GPG key ID, `default` and `deleted` flags. Whether a profile is a mirror is derived from `mirrors`, not stored.
+- `profiles`: every profile managed by the app (mirror or not): label, provider (GitHub, GitLab, Bitbucket, ...), gitconfig path, projects folder, GPG key ID, `default` and `deleted` flags, `deleted_gitconfig` (renamed file, used to restore). Whether a profile is a mirror is derived from `mirrors`, not stored.
 - `mirrors`: one entry per mirrored project: `id`, source (profile + repo), target (profile + repo + subdir), `commit_mode` (`per-commit` default, or `grouped`), `sync_mode` (empty = global default), `exclude`, `push`, `last_synced` (last source commit mirrored) and `deleted` flag.
 
 `gitreflekt mirrors prune` detects entries whose paths no longer exist and asks before removing them.
@@ -51,10 +51,10 @@ Two sections:
 - `gitreflekt`: interactive TUI; the main menu shows a large "GitReflekt" logo. Without an interactive terminal it prints the help, like `-h`/`--help`.
 - `gitreflekt build --option=<all|windows|macos|linux>`: cross-compiles via GOOS/GOARCH (`all` builds every binary at once).
 - `gitreflekt sync --repo <name>`: run a mirror sync (invoked by the hook).
-- `gitreflekt profile add|list|delete`: manage profiles (`--default` registers the global ~/.gitconfig identity: if the file does not exist it is created from a template (gpg, commit signing, user, init.defaultBranch, core.autocrlf, aliases `s`/`lg` credited to Fernando Herrera, git-lfs filter), an existing file is never overwritten; `--gitconfig` adopts an existing profile file).
-- `gitreflekt mirrors add|list|remove|prune`: manage mirrors; `add` installs the post-commit and pre-push hooks, `repair` reinstalls them for every mirror, `prune` cleans stale registry entries.
+- `gitreflekt profile add|list|delete|restore`: manage profiles (`list --deleted` shows what can be restored; `--default` registers the global ~/.gitconfig identity: if the file does not exist it is created from a template (gpg, commit signing, user, init.defaultBranch, core.autocrlf, aliases `s`/`lg` credited to Fernando Herrera, git-lfs filter), an existing file is never overwritten; `--gitconfig` adopts an existing profile file).
+- `gitreflekt mirrors add|list|remove|restore|prune|repair`: manage mirrors; `add` installs the post-commit and pre-push hooks, `repair` reinstalls them for every mirror, `prune` drops stale registry entries (and their hooks) for good.
 - `gitreflekt gpg-agent`: set the recommended gpg-agent cache times.
-- `--lang en|es` on any command overrides the configured language.
+- `--lang en|es` on any command overrides the configured language, including help and errors. Every message lives in `internal/i18n`; Git and OS errors, and the long shell-completion instructions, are not translated.
 
 ## Business rules
 
@@ -68,13 +68,14 @@ Two sections:
 - **Deleting accounts never deletes files or folders.**
   - Non-mirror: rename its gitconfig with a `-deleted` suffix (e.g. `.gitconfig-profile4-deleted`) and remove its includeIf.
   - Default profile (global `~/.gitconfig`): only unregistered from the app; the file is never renamed because other profiles depend on it.
+  - Restoring puts the gitconfig name and includeIf back without overwriting anything. Mirrors are restored separately, once both profiles are active, and keep `last_synced`.
   - Mirror: first show an alert that synchronization between platforms will stop, then rename the mirror-related files with the same suffix.
 
 ## UI flow
 
 1. Home menu: logo and quick status. Options: profiles, mirrors, preferences, exit.
-2. Profiles: add (Single Mode form), edit identity/GPG, delete (mirror warning, rename with `-deleted`), `m` merges the selected profile into Mirror Mode, `v` reveals GPG key IDs.
-3. Mirrors: add, sync now (the terminal is released so GPG pinentry can prompt), remove.
+2. Profiles: add (Single Mode form), edit identity/GPG, delete (mirror warning, rename with `-deleted`), `m` merges the selected profile into Mirror Mode, `u` restore deleted, `v` reveals GPG key IDs.
+3. Mirrors: add, sync now or all (the terminal is released so GPG pinentry can prompt), remove, `u` restore removed, `h` repair hooks, `p` prune (asks per mirror).
 4. Preferences: language, default sync mode, GPG-agent assistant.
 5. Exit.
 

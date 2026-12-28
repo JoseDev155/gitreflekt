@@ -36,7 +36,8 @@ func newRootCmd() *cobra.Command {
 	a := &app{}
 	root := &cobra.Command{
 		Use:           "gitreflekt",
-		Short:         "Manage multiple Git profiles and mirror repositories between accounts",
+		Short:         i18n.T("cli.root"),
+		Args:          rootArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
@@ -50,7 +51,7 @@ func newRootCmd() *cobra.Command {
 			return tui.Run(a.paths, a.settings)
 		},
 	}
-	root.PersistentFlags().StringVar(&a.lang, "lang", "", "UI language: en or es (overrides config.toml)")
+	root.PersistentFlags().StringVar(&a.lang, "lang", "", i18n.T("flag.lang"))
 	root.AddCommand(
 		newBuildCmd(),
 		newSyncCmd(a),
@@ -58,6 +59,7 @@ func newRootCmd() *cobra.Command {
 		newMirrorsCmd(a),
 		newGPGAgentCmd(),
 	)
+	localize(root)
 	return root
 }
 

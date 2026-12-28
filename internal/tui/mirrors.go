@@ -28,6 +28,14 @@ import (
 	"github.com/JoseDev155/gitreflekt/internal/sync"
 )
 
+// listedMirrors returns the mirrors on screen: active or removed ones.
+func (m *model) listedMirrors() []config.Mirror {
+	if m.trash {
+		return m.registry.DeletedMirrors()
+	}
+	return m.registry.ActiveMirrors()
+}
+
 func (m *model) selectedMirror() (*config.Mirror, bool) {
 	mirrors := m.registry.ActiveMirrors()
 	if m.cursor >= len(mirrors) {
@@ -37,8 +45,22 @@ func (m *model) selectedMirror() (*config.Mirror, bool) {
 }
 
 func (m *model) mirrorsKey(key string) tea.Cmd {
+	if m.trash {
+		if removed := m.listedMirrors(); key == "enter" && m.cursor < len(removed) {
+			m.restoreMirror(removed[m.cursor].ID)
+		}
+		return nil
+	}
 	mir, ok := m.selectedMirror()
 	switch key {
+	case "S":
+		return m.syncAll()
+	case "h":
+		m.repairMirrors()
+	case "p":
+		m.askPrune(m.registry.Stale(), 0)
+	case "u":
+		m.trash, m.cursor = true, 0
 	case "a":
 		m.openMirrorForm("")
 	case "s", "enter":
@@ -138,60 +160,137 @@ func (m *model) askRemoveMirror(id string) {
 }
 
 // syncDoneMsg carries the result of a sync back to the UI.
+func (m *model) restoreMirror(id string) {
+	_, err := config.RestoreMirror(m.registry, id)
+	if err == nil {
+		err = m.save()
+	}
+	if err != nil {
+		m.err = err
+		return
+	}
+	m.goTo(screenMirrors)
+	m.notice = i18n.T("mirror.restored", id)
+}
+
+func (m *model) repairMirrors() {
+	if len(m.registry.ActiveMirrors()) == 0 {
+		m.notice = i18n.T("mirrors.empty")
+		return
+	}
+	repaired, err := config.RepairMirrors(m.registry)
+	lines := make([]string, len(repaired))
+	for i, id := range repaired {
+		lines[i] = i18n.T("mirror.repaired", id)
+	}
+	m.notice, m.err = strings.Join(lines, "\n"), err
+}
+
+// askPrune asks about each stale mirror in turn: a folder may be missing
+// only because its drive is not connected.
+// Pregunta uno por uno: la carpeta puede faltar solo por un disco desconectado.
+func (m *model) askPrune(stale []config.Mirror, removed int) {
+	if len(stale) == 0 {
+		m.notice = i18n.T("prune.none")
+		return
+	}
+	mir, rest := stale[0], stale[1:]
+	next := func(m *model, removed int) {
+		if len(rest) == 0 {
+			m.notice = i18n.T("prune.done", removed)
+			return
+		}
+		m.askPrune(rest, removed)
+	}
+	m.confirm = &confirmation{
+		text: i18n.T("prune.askTUI", mir.ID, mir.Source.Repo, mir.Target.Repo),
+		warn: true,
+		action: func(m *model) (string, error) {
+			if err := config.PruneMirror(m.registry, mir.ID); err != nil {
+				return "", err
+			}
+			if err := m.save(); err != nil {
+				return "", err
+			}
+			next(m, removed+1)
+			return m.notice, nil
+		},
+		decline: func(m *model) { next(m, removed) },
+	}
+}
+
 type syncDoneMsg struct {
-	id  string
-	out sync.Outcome
-	err error
+	summaries []string
+	err       error
 }
 
-// syncExec runs a sync with the terminal released, so GPG can ask for the
-// passphrase (pinentry) while the TUI is suspended.
-// Se libera la terminal para que GPG pueda pedir la passphrase.
+// syncExec runs one or more syncs while the terminal is released.
 type syncExec struct {
-	mirror *config.Mirror
-	out    sync.Outcome
-	stdout io.Writer
+	mirrors   []*config.Mirror
+	summaries []string
+	stdout    io.Writer
 }
 
+// Run syncs every mirror; a failing one does not stop the others.
 func (e *syncExec) Run() error {
-	fmt.Fprintln(e.stdout, i18n.T("sync.running", e.mirror.ID))
-	var err error
-	e.out, err = sync.Run(e.mirror, e.mirror.Push)
-	return err
+	var errs []error
+	for _, mir := range e.mirrors {
+		fmt.Fprintln(e.stdout, i18n.T("sync.running", mir.ID))
+		out, err := sync.Run(mir, mir.Push)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", mir.ID, err))
+			continue
+		}
+		e.summaries = append(e.summaries, out.Summary(mir.ID))
+	}
+	return errors.Join(errs...)
 }
 
 func (e *syncExec) SetStdin(io.Reader)    {}
 func (e *syncExec) SetStdout(w io.Writer) { e.stdout = w }
 func (e *syncExec) SetStderr(io.Writer)   {}
 
-func (m *model) startSync(mir *config.Mirror) tea.Cmd {
+// startSync releases the terminal so GPG pinentry can prompt.
+func (m *model) startSync(mirrors ...*config.Mirror) tea.Cmd {
 	m.busy = true
-	e := &syncExec{mirror: mir, stdout: io.Discard}
+	e := &syncExec{mirrors: mirrors, stdout: io.Discard}
 	return tea.Exec(e, func(err error) tea.Msg {
-		return syncDoneMsg{id: mir.ID, out: e.out, err: err}
+		return syncDoneMsg{summaries: e.summaries, err: err}
 	})
+}
+
+func (m *model) syncAll() tea.Cmd {
+	var mirrors []*config.Mirror
+	for _, mir := range m.registry.ActiveMirrors() {
+		if p, ok := m.registry.Mirror(mir.ID); ok {
+			mirrors = append(mirrors, p)
+		}
+	}
+	if len(mirrors) == 0 {
+		m.notice = i18n.T("mirrors.empty")
+		return nil
+	}
+	return m.startSync(mirrors...)
 }
 
 func (m *model) finishSync(done syncDoneMsg) tea.Cmd {
 	m.busy = false
+	m.notice = strings.Join(done.summaries, "\n")
 	// LastSynced may have advanced even on error, so always save.
-	if err := m.save(); err != nil && done.err == nil {
-		done.err = err
-	}
-	if done.err != nil {
-		m.err = fmt.Errorf("%s: %w", done.id, done.err)
-		return nil
-	}
-	m.notice = done.out.Summary(done.id)
+	m.err = errors.Join(done.err, m.save())
 	return nil
 }
 
 func (m *model) mirrorsView() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(i18n.T("mirrors.title")) + "\n")
-	mirrors := m.registry.ActiveMirrors()
+	title, empty := "mirrors.title", "mirrors.empty"
+	if m.trash {
+		title, empty = "mirrors.trashTitle", "trash.empty"
+	}
+	b.WriteString(titleStyle.Render(i18n.T(title)) + "\n")
+	mirrors := m.listedMirrors()
 	if len(mirrors) == 0 {
-		return b.String() + dimStyle.Render(i18n.T("mirrors.empty")) + "\n"
+		return b.String() + dimStyle.Render(i18n.T(empty)) + "\n"
 	}
 	var rows strings.Builder
 	w := tabwriter.NewWriter(&rows, 0, 4, 2, ' ', 0)

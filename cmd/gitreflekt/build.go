@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 type target struct{ goos, goarch string }
@@ -35,14 +37,14 @@ func newBuildCmd() *cobra.Command {
 	var option, out string
 	cmd := &cobra.Command{
 		Use:   "build",
-		Short: "Build GitReflekt binaries (run from the source tree)",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.build"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return buildCLI(option, out)
 		},
 	}
-	cmd.Flags().StringVar(&option, "option", "all", "all, windows, macos or linux")
-	cmd.Flags().StringVar(&out, "out", "dist", "output folder for the binaries")
+	cmd.Flags().StringVar(&option, "option", "all", i18n.T("flag.option"))
+	cmd.Flags().StringVar(&out, "out", "dist", i18n.T("flag.out"))
 	return cmd
 }
 
@@ -55,7 +57,7 @@ func buildCLI(option, out string) error {
 	} else if t, ok := cliTargets[option]; ok {
 		targets = t
 	} else {
-		return fmt.Errorf("unknown --option %q", option)
+		return i18n.Errorf("err.buildOption", option)
 	}
 	for _, t := range targets {
 		name := fmt.Sprintf("gitreflekt-%s-%s", t.goos, t.goarch)
@@ -63,7 +65,7 @@ func buildCLI(option, out string) error {
 			name += ".exe"
 		}
 		dest := filepath.Join(out, name)
-		fmt.Println("building", dest)
+		fmt.Println(i18n.T("build.building", dest))
 		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", dest, "./cmd/gitreflekt")
 		cmd.Env = append(os.Environ(), "GOOS="+t.goos, "GOARCH="+t.goarch, "CGO_ENABLED=0")
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

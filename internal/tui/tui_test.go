@@ -15,6 +15,7 @@
 package tui
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,5 +182,97 @@ func TestAltGrAtSignAndDefaultProfile(t *testing.T) {
 	after, err := os.ReadFile(global)
 	if err != nil || string(after) != string(before) {
 		t.Error("~/.gitconfig must not change when the default profile is removed")
+	}
+}
+
+func TestMirrorMaintenanceAndRestore(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	i18n.Set("en")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+	paths := config.PathsAt(filepath.Join(home, ".gitreflekt"))
+	reg := &config.Registry{}
+	for _, l := range []string{"a", "b"} {
+		if _, err := config.CreateProfile(paths, config.Settings{ProjectsRoot: home}, reg, config.Profile{Label: l, Name: "J", Email: l + "@x.com"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := func(parts ...string) string {
+		dir := filepath.Join(append([]string{home}, parts...)...)
+		if _, err := git.Run("", nil, "init", "-q", "-b", "main", dir); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	dst := repo("b", "all")
+	for _, id := range []string{"one", "two"} {
+		src := repo("a", id)
+		os.WriteFile(filepath.Join(src, "f"), []byte(id), 0o644)
+		for _, args := range [][]string{{"add", "."}, {"commit", "-qm", id}} {
+			if _, err := git.Run(src, nil, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := config.CreateMirror(reg, config.Mirror{ID: id, Source: config.Endpoint{Profile: "a", Repo: src}, Target: config.Endpoint{Profile: "b", Repo: dst, Subdir: id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &model{paths: paths, settings: config.DefaultSettings(), registry: reg}
+	m.goTo(screenMirrors)
+
+	// Sync all: one failing mirror does not stop the other.
+	if m.syncAll() == nil || !m.busy {
+		t.Fatal("sync all did not start")
+	}
+	bad := &config.Mirror{ID: "bad", Source: config.Endpoint{Repo: filepath.Join(home, "nope")}}
+	one, _ := reg.Mirror("one")
+	two, _ := reg.Mirror("two")
+	e := &syncExec{mirrors: []*config.Mirror{one, bad, two}, stdout: io.Discard}
+	err := e.Run()
+	m.Update(syncDoneMsg{summaries: e.summaries, err: err})
+	if m.busy || m.err == nil || strings.Count(m.notice, "1 commit(s)") != 2 {
+		t.Fatalf("notice = %q err = %v", m.notice, m.err)
+	}
+
+	press(m, "h")
+	if m.err != nil || strings.Count(m.notice, "installed") != 2 {
+		t.Errorf("repair: notice = %q err = %v", m.notice, m.err)
+	}
+
+	// Deleting a profile disables its mirrors; both can be restored.
+	m.goTo(screenProfiles)
+	press(m, "d", "y", "u")
+	if !strings.Contains(m.View(), "Deleted profiles") {
+		t.Fatal("deleted profiles not listed")
+	}
+	press(m, "enter")
+	if m.err != nil || m.trash || !strings.Contains(m.notice, "one, two") {
+		t.Fatalf("restore profile: notice = %q err = %v", m.notice, m.err)
+	}
+	m.goTo(screenMirrors)
+	press(m, "u", "enter", "u", "enter")
+	if m.err != nil || len(reg.ActiveMirrors()) != 2 {
+		t.Fatalf("restore mirrors: %d active, err = %v", len(reg.ActiveMirrors()), m.err)
+	}
+	press(m, "u", "esc")
+	if m.trash || m.screen != screenMirrors {
+		t.Error("esc should go back to the mirror list")
+	}
+
+	// Prune asks per mirror: keep the first, drop the second.
+	if err := os.Rename(dst, dst+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	press(m, "p", "n", "y")
+	if left := reg.ActiveMirrors(); len(left) != 1 || left[0].ID != "one" {
+		t.Errorf("after prune: %+v", left)
+	}
+	hook, _ := (git.Repo{Dir: filepath.Join(home, "a", "two")}).HookPath("post-commit")
+	if _, err := os.Stat(hook); !os.IsNotExist(err) {
+		t.Error("prune should remove the hook of the dropped mirror")
 	}
 }

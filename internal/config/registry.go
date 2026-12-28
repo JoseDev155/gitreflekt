@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 // CommitMode controls how source commits map to target commits.
@@ -41,6 +43,8 @@ type Profile struct {
 	ProjectsDir string `json:"projects_dir"`
 	Default     bool   `json:"default,omitempty"`
 	Deleted     bool   `json:"deleted,omitempty"`
+	// DeletedConfig is where GitConfig was renamed to on deletion.
+	DeletedConfig string `json:"deleted_gitconfig,omitempty"`
 }
 
 // Endpoint is one side of a mirror.
@@ -155,24 +159,24 @@ func (r *Registry) IsMirror(label string) bool {
 // AddMirror validates and appends m.
 func (r *Registry) AddMirror(m Mirror) error {
 	if !validID(m.ID) {
-		return fmt.Errorf("invalid mirror id %q: use letters, digits, '.', '_' or '-'", m.ID)
+		return i18n.Errorf("err.invalidMirrorID", m.ID)
 	}
 	if _, ok := r.Mirror(m.ID); ok {
-		return fmt.Errorf("mirror %q already exists", m.ID)
+		return i18n.Errorf("err.mirrorExists", m.ID)
 	}
 	for _, label := range []string{m.Source.Profile, m.Target.Profile} {
 		if _, ok := r.Profile(label); !ok {
-			return fmt.Errorf("profile %q not found", label)
+			return i18n.Errorf("err.profileNotFound", label)
 		}
 	}
 	if m.CommitMode == "" {
 		m.CommitMode = CommitPerCommit
 	}
 	if m.CommitMode != CommitPerCommit && m.CommitMode != CommitGrouped {
-		return fmt.Errorf("unknown commit mode %q", m.CommitMode)
+		return i18n.Errorf("err.commitMode", m.CommitMode)
 	}
 	if m.SyncMode != "" && !m.SyncMode.Valid() {
-		return fmt.Errorf("unknown sync mode %q", m.SyncMode)
+		return i18n.Errorf("err.syncMode", m.SyncMode)
 	}
 	src, err := filepath.Abs(m.Source.Repo)
 	if err != nil {
@@ -184,7 +188,7 @@ func (r *Registry) AddMirror(m Mirror) error {
 	}
 	m.Source.Repo, m.Target.Repo = src, dst
 	if filepath.Clean(filepath.Join(dst, m.Target.Subdir)) == src {
-		return errors.New("source and target must be different folders")
+		return i18n.Errorf("err.sameFolder")
 	}
 	r.Mirrors = append(r.Mirrors, m)
 	return nil
@@ -201,10 +205,10 @@ func (r *Registry) Stale() []Mirror {
 	return out
 }
 
-// RemoveMirror drops the entry with id from the registry.
+// RemoveMirror drops the active entry with id from the registry.
 func (r *Registry) RemoveMirror(id string) bool {
 	for i, m := range r.Mirrors {
-		if m.ID == id {
+		if m.ID == id && !m.Deleted {
 			r.Mirrors = append(r.Mirrors[:i], r.Mirrors[i+1:]...)
 			return true
 		}

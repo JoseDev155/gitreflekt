@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/JoseDev155/gitreflekt/internal/i18n"
 )
 
 // SyncMode decides what the post-commit hook does.
@@ -75,11 +77,11 @@ func LoadSettings(p Paths) (Settings, error) {
 		}
 		key, raw, ok := strings.Cut(line, "=")
 		if !ok {
-			return s, fmt.Errorf("%s:%d: expected key = value", p.Settings, n)
+			return s, i18n.Errorf("err.settingsLine", p.Settings, n)
 		}
 		val, err := strconv.Unquote(strings.TrimSpace(raw))
 		if err != nil {
-			return s, fmt.Errorf("%s:%d: value must be a quoted string", p.Settings, n)
+			return s, i18n.Errorf("err.settingsQuoted", p.Settings, n)
 		}
 		switch strings.TrimSpace(key) {
 		case "language":
@@ -94,7 +96,7 @@ func LoadSettings(p Paths) (Settings, error) {
 		return s, err
 	}
 	if !s.SyncMode.Valid() {
-		return s, fmt.Errorf("%s: unknown sync_mode %q", p.Settings, s.SyncMode)
+		return s, i18n.Errorf("err.settingsSyncMode", p.Settings, s.SyncMode)
 	}
 	return s, nil
 }

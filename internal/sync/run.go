@@ -15,8 +15,6 @@
 package sync
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,31 +70,31 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 
 	branch, err := src.CurrentBranch()
 	if err != nil {
-		return out, fmt.Errorf("source: %w", err)
+		return out, i18n.Errorf("err.source", err)
 	}
 	if branch != MirrorBranch {
-		out.Skipped = fmt.Sprintf("source is on %q, only %q is mirrored", branch, MirrorBranch)
+		out.Skipped = i18n.T("sync.otherBranch", branch, MirrorBranch)
 		return out, nil
 	}
 	if out.SourceHead, err = src.Head(); err != nil {
-		return out, fmt.Errorf("source: %w", err)
+		return out, i18n.Errorf("err.source", err)
 	}
 	if out.SourceHead == m.LastSynced {
-		out.Skipped = "already up to date"
+		out.Skipped = i18n.T("sync.upToDate")
 		return out, nil
 	}
 	steps, err := plan(src, m, out.SourceHead)
 	if err != nil {
-		return out, fmt.Errorf("source: %w", err)
+		return out, i18n.Errorf("err.source", err)
 	}
 	if len(steps) == 0 {
-		out.Skipped = "only GitReflekt commits are pending"
+		out.Skipped = i18n.T("sync.onlyOwn")
 		return out, nil
 	}
 	if dstBranch, err := dst.CurrentBranch(); err != nil {
-		return out, fmt.Errorf("target: %w", err)
+		return out, i18n.Errorf("err.target", err)
 	} else if dstBranch != MirrorBranch {
-		return out, fmt.Errorf("target is on %q, switch it to %q first", dstBranch, MirrorBranch)
+		return out, i18n.Errorf("err.targetBranch", dstBranch, MirrorBranch)
 	}
 	targetDir, err := subdir(m.Target.Repo, m.Target.Subdir)
 	if err != nil {
@@ -118,15 +116,15 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 		}
 		changed, err := dst.HasChanges(pathspec)
 		if err != nil {
-			return out, fmt.Errorf("target: %w", err)
+			return out, i18n.Errorf("err.target", err)
 		}
 		if changed {
 			date, err := src.AuthorDate(s.rev)
 			if err != nil {
-				return out, fmt.Errorf("source: %w", err)
+				return out, i18n.Errorf("err.source", err)
 			}
 			if err := dst.CommitAll(pathspec, git.WithTrailer(s.message, s.rev), date); err != nil {
-				return out, fmt.Errorf("target: %w", err)
+				return out, i18n.Errorf("err.target", err)
 			}
 			out.Commits++
 		}
@@ -137,7 +135,7 @@ func Run(m *config.Mirror, push bool) (Outcome, error) {
 
 	if push && (out.Commits > 0 || firstSync) {
 		if err := dst.Push("origin", MirrorBranch); err != nil {
-			return out, fmt.Errorf("target: %w", err)
+			return out, i18n.Errorf("err.target", err)
 		}
 		out.Pushed = true
 	}
@@ -181,7 +179,7 @@ func replay(src git.Repo, rev, targetDir string, exclude []string) (Result, erro
 	defer os.RemoveAll(tmp)
 	files, err := src.Export(rev, tmp)
 	if err != nil {
-		return Result{}, fmt.Errorf("source: %w", err)
+		return Result{}, i18n.Errorf("err.source", err)
 	}
 	return Copy(tmp, targetDir, files, exclude)
 }
@@ -192,12 +190,12 @@ func subdir(repo, sub string) (string, error) {
 		return repo, nil
 	}
 	if filepath.IsAbs(sub) {
-		return "", errors.New("target subdir must be relative to the target repo")
+		return "", i18n.Errorf("err.subdirAbs")
 	}
 	dir := filepath.Join(repo, sub)
 	rel, err := filepath.Rel(repo, dir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("target subdir %q is outside the target repo", sub)
+		return "", i18n.Errorf("err.subdirOutside", sub)
 	}
 	return dir, nil
 }

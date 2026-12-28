@@ -26,8 +26,8 @@ import (
 func newGPGAgentCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "gpg-agent",
-		Short: "Set gpg-agent cache times so the passphrase is asked less often",
-		Args:  cobra.NoArgs,
+		Short: i18n.T("cli.gpgAgent"),
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := config.GPGAgentConf()
 			if err != nil {

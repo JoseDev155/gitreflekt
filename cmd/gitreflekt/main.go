@@ -20,6 +20,7 @@ import (
 )
 
 func main() {
+	initLanguage(os.Args[1:])
 	if err := newRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "gitreflekt:", err)
 		os.Exit(1)
