@@ -50,6 +50,9 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	initRepo(t, src)
 	initRepo(t, dst)
+	// Line-ending settings of the source must not leak into target commits.
+	gitT(t, src, "config", "core.autocrlf", "true")
+	gitT(t, dst, "config", "core.autocrlf", "false")
 	write(t, filepath.Join(src, ".gitignore"), "secret.env\n")
 	write(t, filepath.Join(src, "main.go"), "package main\n")
 	write(t, filepath.Join(src, "secret.env"), "TOKEN=1\n")
@@ -112,6 +115,9 @@ func TestRunCommitsWithSourceMessage(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "apps/app/b.txt")); string(b) != "b\n" {
 		t.Errorf("uncommitted change was mirrored: %q", b)
+	}
+	if want, got := gitT(t, src, "rev-parse", "HEAD:b.txt"), gitT(t, dst, "rev-parse", "HEAD:apps/app/b.txt"); got != want {
+		t.Errorf("target blob %s differs from source blob %s", got, want)
 	}
 	srcDate := gitT(t, src, "log", "-1", "--format=%aI")
 	if dstDate := gitT(t, dst, "log", "-1", "--format=%aI"); dstDate != srcDate {

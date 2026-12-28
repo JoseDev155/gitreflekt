@@ -146,7 +146,9 @@ func (r Repo) Export(rev, dir string) ([]string, error) {
 		return nil, err
 	}
 	prefix := filepath.ToSlash(filepath.Clean(dir)) + "/"
-	if _, err := Run(r.Dir, env, "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
+	// Export the committed line endings, whatever core.autocrlf says here.
+	// Se conservan los saltos de linea del commit.
+	if _, err := Run(r.Dir, env, "-c", "core.autocrlf=false", "-c", "core.eol=lf", "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
 		return nil, err
 	}
 	out, err := Run(r.Dir, env, "ls-files", "-z")

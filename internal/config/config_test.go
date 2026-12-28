@@ -45,6 +45,7 @@ func TestProfileLifecycle(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 	p := PathsAt(filepath.Join(home, ".gitreflekt"))
 	s := Settings{Language: "en", SyncMode: SyncAsk, ProjectsRoot: filepath.Join(home, "Projects")}
